@@ -332,12 +332,13 @@ A payment provider MAY add a `payerData` record to this response as defined in [
 {
   "payerData": {
     "refund": { "mandatory": false },
-    "wallet": { "mandatory": false }
+    "wallet": { "mandatory": false },
+    "cashback": { "mandatory": false }
   }
 }
 ```
 
-OpenCryptoPay defines two additional kinds, `refund` and [`wallet`](#wallet). For both, the record entry is `{ "mandatory": boolean }`. The `refund` value the wallet sends is a string: the bare address for the selected `method`, without a URI scheme (such as `ethereum:`, `bitcoin:` or `lightning:`), amount or other parameters.
+OpenCryptoPay defines three additional kinds, `refund`, [`wallet`](#wallet) and [`cashback`](#cashback). For all three, the record entry is `{ "mandatory": boolean }`. The `refund` value the wallet sends is a string: the bare address for the selected `method`, without a URI scheme (such as `ethereum:`, `bitcoin:` or `lightning:`), amount or other parameters.
 
 | Method | `refund` value |
 | --- | --- |
@@ -359,6 +360,14 @@ For a method that is not in this table, `refund` does not apply. When the wallet
 ##### Wallet
 
 A provider MAY list `wallet` to learn which wallet application the payer pays with. The value is a string: the reverse domain name identifier of the wallet application, such as `com.example.wallet`, with at most 128 characters and at least two labels separated by dots; each label starts with an ASCII letter or digit, followed only by ASCII letters, digits, `-` or `_`. `wallet` applies to every `method`. The value is supplied by the wallet; the provider cannot verify it.
+
+##### Cashback
+
+A provider lists `cashback` when it may pay the payer a reward for the payment. Whether a reward is paid, for which methods and assets, its amount, and the asset and network it is paid in are the provider's own terms; `cashback` only tells the provider where to pay it.
+
+In the regular two-step path, a wallet seeking cashback first fetches the payment details in [step 2](#2-payment-details) to discover whether the provider lists `cashback`; if it does, the wallet SHOULD send the address in [step 3](#3-transaction-details). Listing `cashback` makes the feature discoverable but does not mean that this payment is eligible for a reward.
+
+The `cashback` value is a string: an EVM account address, `0x` followed by 40 hexadecimal characters (EIP-55 checksum casing MAY be used), without a URI scheme. It is the same kind of address for every `method`, because it does not depend on the network the payer pays on. When the wallet sends `cashback`, it MUST send an address that the payer controls on every EVM network, not a contract or an exchange deposit address.
 
 #### Exceptions
 
@@ -411,11 +420,13 @@ In our example a payment in USDT on Ethereum with `{"refund":"0x1111111111111111
 
 For a payment over Lightning the object would be `{"refund":"alice@example.com"}`, sent as `payerdata=%7B%22refund%22%3A%22alice%40example.com%22%7D`.
 
-Except in the [simplified flow](#simplified-flow), the wallet sends only kinds listed in the `payerData` record. If a kind is `"mandatory": true`, the wallet MUST send it or not proceed with this payment; this does not apply to `refund` on a method where `refund` does not apply. A wallet SHOULD send `refund` when it is listed and applies to the selected method. A wallet MUST NOT send as `refund` an address it does not control, in particular not an exchange deposit address. A wallet MAY send `wallet` when it is listed.
+Except in the [simplified flow](#simplified-flow), the wallet sends only kinds listed in the `payerData` record. If a kind is `"mandatory": true`, the wallet MUST send it or not proceed with this payment; this does not apply to `refund` on a method where `refund` does not apply. A wallet SHOULD send `refund` when it is listed and applies to the selected method. A wallet MUST NOT send as `refund` an address it does not control, in particular not an exchange deposit address. A wallet MAY send `wallet` when it is listed. A wallet SHOULD send `cashback` when it is listed, whatever the selected method.
 
-A provider MUST NOT treat a missing `refund` as an error unless `refund` is `"mandatory": true` and applies to the selected method, so wallets without support keep working. When a listed mandatory kind is missing or a listed kind that applies to the selected method has a malformed value, the provider MUST answer HTTP 400 with a message that names the missing or malformed kind; on a method where `refund` does not apply, a missing `refund` is neither. A kind the provider does not list MUST be ignored without validation. A `refund` sent for a method where `refund` does not apply MUST be ignored without validation as well. A provider MUST NOT treat a missing `wallet` as an error unless `wallet` is `"mandatory": true`.
+A provider MUST NOT treat a missing `refund` as an error unless `refund` is `"mandatory": true` and applies to the selected method, so wallets without support keep working. When a listed mandatory kind is missing or a listed kind that applies to the selected method has a malformed value, the provider MUST answer HTTP 400 with a message that names the missing or malformed kind. On a method where `refund` does not apply, a missing `refund` does not count as missing or malformed under this rule. For any payment for which the provider pays no reward, regardless of the payment method, it MUST ignore a supplied `cashback` value without validation. A kind the provider does not list MUST be ignored without validation. A `refund` sent for a method where `refund` does not apply MUST be ignored without validation as well. A provider MUST NOT treat a missing `wallet` as an error unless `wallet` is `"mandatory": true`.
 
 The `refund` value is supplied by the wallet; the provider validates its format as described above but cannot verify that the payer controls the address. A provider uses `refund` only to return funds as described in [Refunds](#refunds).
+
+A provider MUST NOT treat a missing `cashback` as an error unless `cashback` is `"mandatory": true`. For a payment for which the provider pays a reward, it validates a supplied, listed `cashback` value under the malformed-value rule above. The provider cannot verify that the payer controls the address and uses `cashback` only to pay a reward. A provider MAY pay a reward for funds only if at least one set of transaction details it issued matches those funds and counts as described in [Refunds](#refunds), and every request for which such a set was returned carried the same `cashback` EVM address, compared case-insensitively. If no such set exists, if any such request lacks `cashback`, or if the addresses differ, the provider MUST NOT pay a reward for these funds to any address.
 
 A GET HTTP call to this endpoint will return a JSON with the following structure.
 
