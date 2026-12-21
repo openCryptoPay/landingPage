@@ -74,19 +74,21 @@ This draft rests on three decisions of the maintainer of the standard, referred 
 
 1. The scan answer lists the payment methods without amounts: a list `methods`, each entry naming the method and its
    assets. No amount and no third-party quote at this point.
-2. An amount for a method and asset is obtained and shown only when the payer explicitly chooses it: the wallet then
-   requests exactly that method and asset, and only then does the provider obtain the amount. The provider does not
-   pre-compute or estimate amounts for the scan answer, and this draft defines no indicative amounts.
+2. In v2, an amount for a method and asset is obtained and shown only when the payer explicitly chooses it: the
+   wallet then requests exactly that method and asset, and only then does the provider obtain the amount. The provider
+   does not pre-compute or estimate amounts for the v2 scan answer, and this draft defines no indicative amounts.
+   This decision governs v2 answers; v1 answers stay as v1 defines them ([16.2](#162-what-a-v2-provider-does-for-v1-wallets)).
 3. This is a new version (v2), not a change of v1.
 
 ## 3. Goals and non-goals
 
 ### Goals
 
-1. The scan answer is fast: a provider answers it within 100 ms without any call to a third party
+1. The v2 scan answer is fast: a provider answers it within 100 ms without any call to a third party
    ([Timing rules](#14-timing-rules)).
-2. A provider obtains an amount only for the method and asset the payer has explicitly chosen, and never pre-computes
-   or estimates amounts for the scan answer.
+2. In v2, a provider obtains an amount only for the method and asset the payer has explicitly chosen, and never
+   pre-computes or estimates amounts for the v2 scan answer. v1 answers are outside this goal
+   ([16.2](#162-what-a-v2-provider-does-for-v1-wallets)).
 3. The amount a wallet shows for confirmation is binding until its expiry and arrives together with the data needed to
    pay it, so the wallet never compares two amounts from different moments.
 4. The static QR code stays exactly as in v1, and the same QR serves v1 wallets, v2 wallets and plain LNURL wallets
@@ -184,6 +186,9 @@ negotiated the same way.
 Every v2 answer (pay request, transaction details, error body, proof answer and status answer) MUST carry the field
 `version` with the JSON number `2`. A v1 answer has no `version` field.
 
+The version of a quote is the version of the pay request that issued it. A v2 quote is used only with v2 requests
+and a v1 quote only with v1 requests ([8.2](#82-provider-behaviour)).
+
 A wallet that sent `version=2` and receives a pay request without `version` MUST treat it as a v1 pay request and
 continue with the v1 flow of the README. If the answer is an HTTP 400 whose body is neither a v1 nor a v2 body (a
 provider that refuses unknown parameters), the wallet SHOULD repeat the request once without `version`.
@@ -196,8 +201,9 @@ provider that refuses unknown parameters), the wallet SHOULD repeat the request 
 - **Why not a separate URL.** The pay URL is fixed in printed QR codes. A second URL would need a new QR code or a
   discovery round trip.
 - **Why one parameter is enough.** v1 wallets and plain LNURL wallets never send `version`, so they keep getting the
-  v1 or LUD-06 answer they get today. Known v1 providers ignore unknown query parameters, so a v2 wallet that asks a
-  v1-only provider receives a v1 answer at the cost of no extra round trip and continues in v1.
+  v1 or LUD-06 answer they get today. v1 providers are expected to ignore unknown query parameters, so a v2 wallet
+  that asks a v1-only provider receives a v1 answer at the cost of no extra round trip and continues in v1; the
+  fallback of 6.2 covers a provider that refuses the parameter.
 - **Why the field as well.** The field tells the wallet without guessing which shape it received, also when a cache
   or a proxy dropped the parameter.
 
@@ -214,7 +220,8 @@ provider that refuses unknown parameters), the wallet SHOULD repeat the request 
 | `method`, `asset`, `payerdata` | OPTIONAL | Only for the [simplified flow](#9-simplified-flow). |
 
 While no payment is pending, the provider waits up to `timeout` seconds for one, then answers. Once a payment is
-pending (or immediately when `timeout` is `0`), the [100 ms rule](#14-timing-rules) applies.
+pending (or immediately when `timeout` is `0`), the [100 ms rule](#14-timing-rules) applies. The wallet waits at
+least `timeout` + 1 s for the answer.
 
 ### 7.2 Response
 
@@ -226,7 +233,7 @@ HTTP 200 with this JSON object. Fields marked "v1" have the meaning of the same 
 | `id` | string | REQUIRED | v1: ID of the payment link (cash register). |
 | `externalId` | string | OPTIONAL | v1: the merchant's own ID of the link. |
 | `mode` | string | OPTIONAL | v1: the provider's link mode (for example `Single`, `Multiple`). Informative. |
-| `tag` | string | REQUIRED | `payRequest` (LUD-06). |
+| `tag` | string | REQUIRED | `payRequest`, the LUD-06 tag. A v2 pay request without `minSendable` and `maxSendable` is not a LUD-06 object despite this tag; only v2 wallets receive it, because only they send `version=2`. |
 | `callback` | string | REQUIRED | HTTPS URL of the [callback](#8-transaction-details-callback) (LUD-06). |
 | `minSendable` | number | CONDITIONAL | LUD-06, millisatoshi. REQUIRED when the `Lightning` method carries an immediate `BTC` amount; it then equals that amount in millisatoshi. Otherwise absent. |
 | `maxSendable` | number | CONDITIONAL | Same as `minSendable`, with the same value. |
@@ -248,6 +255,7 @@ HTTP 200 with this JSON object. Fields marked "v1" have the meaning of the same 
 | `methods` | array | REQUIRED | The methods the provider offers for this payment, each once. |
 | `methods[].method` | string | REQUIRED | Method name. |
 | `methods[].available` | boolean | REQUIRED | `false` when the method is currently not payable. A wallet MUST NOT offer a method with `available` false. |
+| `methods[].proofKinds` | array of strings | REQUIRED | The proof parameters the provider accepts on this method, from `hex`, `tx` and `sender` ([11.2](#112-proof-request)); empty for methods without a proof (`Lightning`, `BinancePay`). Static per provider and method; contains no amount. |
 | `methods[].assets` | array | REQUIRED | The assets offered on this method, each once. MAY be empty when `available` is false. |
 | `methods[].assets[].asset` | string | REQUIRED | Asset name. |
 | `methods[].assets[].amount` | string | OPTIONAL | An [immediate amount](#73-immediate-amounts). Absent in every other case. |
@@ -304,26 +312,31 @@ Example, price in CHF, no immediate amounts:
     {
       "method": "Lightning",
       "available": true,
+      "proofKinds": [],
       "assets": [{ "asset": "BTC" }]
     },
     {
       "method": "Ethereum",
       "available": true,
+      "proofKinds": ["tx", "hex"],
       "assets": [{ "asset": "USDT" }, { "asset": "USDC" }, { "asset": "ETH" }]
     },
     {
       "method": "Polygon",
       "available": true,
+      "proofKinds": ["tx", "hex"],
       "assets": [{ "asset": "USDT" }, { "asset": "USDC" }]
     },
     {
       "method": "Spark",
       "available": true,
+      "proofKinds": ["tx"],
       "assets": [{ "asset": "BTC" }]
     },
     {
       "method": "Monero",
       "available": false,
+      "proofKinds": ["tx"],
       "assets": []
     }
   ]
@@ -359,11 +372,13 @@ requires):
     {
       "method": "Lightning",
       "available": true,
+      "proofKinds": [],
       "assets": [{ "asset": "BTC", "amount": "0.00015732" }]
     },
     {
       "method": "Arbitrum",
       "available": true,
+      "proofKinds": ["tx", "hex"],
       "assets": [{ "asset": "USDT" }, { "asset": "USDC" }]
     }
   ]
@@ -374,9 +389,10 @@ requires):
 
 An asset entry MAY carry `amount` only when all of these hold:
 
-1. The asset is the asset of the price: `assets[].asset` denotes the same currency as `requestedAmount.asset` (for
-   example a price in `BTC` and the asset `BTC` on `Lightning`, `Spark` or `Bitcoin`). The amount is then the price
-   itself, written as a v2 amount, without any exchange rate.
+1. The method is `Lightning`, `Spark` or `Bitcoin`, and the asset name `assets[].asset` is exactly equal to
+   `requestedAmount.asset` (for example a price in `BTC` and the asset `BTC`). The amount is then the price itself,
+   written as a v2 amount, without any exchange rate. Other methods and other asset names (for example `WBTC` or
+   `ckBTC` for a price in `BTC`) never carry an immediate amount.
 2. The provider knows the amount without any request to a third party and without any price lookup while it builds
    the answer.
 3. The provider will return exactly this amount as the binding amount of the transaction details for this method,
@@ -458,23 +474,30 @@ MUST NOT call it for several methods or assets in advance or in parallel. Confir
 counts as a choice. The callback is where the provider obtains an amount, possibly at a cost, and decision 2
 ([2](#2-why-version-2)) keeps that step behind the payer's choice.
 
-The LUD-06 path stays: a `GET <callback>?amount=<millisatoshi>` without `method` is the second step of LUD-06 and is
-answered as LUD-06 describes (`{"pr": "...", "routes": []}`), when the amount equals the price in millisatoshi.
-Otherwise the provider answers `AMOUNT_MISMATCH`.
+A callback request without `version` is outside v2, like a pay request without `version` (6.1). This includes the
+LUD-06 path `GET <callback>?amount=<millisatoshi>` without `method`, the second step of LUD-06, and every v1 callback.
+The provider answers such a request exactly as v1 and LUD-06 define it, with v1 and LUD-06 error bodies: on the LUD-06
+path it returns `{"pr": "...", "routes": []}` when `amount` equals `minSendable` of the v1 answer that issued the
+quote, and an LUD-06 error otherwise. v2 error codes and the v2 error body are never used for such a request.
 
 ### 8.2 Provider behaviour
 
 1. The provider checks the request in this order and answers the first error that applies: malformed or repeated
-   parameter (`INVALID_REQUEST`); unknown, expired or foreign `quote` (`QUOTE_EXPIRED`); payment no longer pending
-   (`PAYMENT_NOT_PENDING`); method and asset not in the pay request or `available` false (`METHOD_UNAVAILABLE`);
-   payer data (`PAYER_DATA_INVALID`).
+   parameter (`INVALID_REQUEST`); unknown, expired or foreign `quote`, or a `quote` issued by a v1 answer
+   (`QUOTE_EXPIRED`); payment no longer pending (`PAYMENT_NOT_PENDING`); method and asset not in the pay request or
+   `available` false (`METHOD_UNAVAILABLE`); payer data (`PAYER_DATA_INVALID`).
 2. It obtains the amount for this choice (from its own data or from a third party) and creates the binding offer.
 3. If it cannot obtain an amount within the [callback bound](#14-timing-rules), or the third party refuses, it answers
    `METHOD_UNAVAILABLE`. It MUST NOT answer with an amount it will not honour.
 4. A repeated callback with the same `quote`, `method`, `asset` and `payerdata` before `expiryDate` of the details
-   already issued MUST return the same details (same amount, same `uri` or `pr`, same `expiryDate`). A provider MAY
-   instead issue new details after the earlier ones expired.
+   already issued MUST return the same details (same amount, same `uri` or `pr`, same `expiryDate`), also in the last
+   seconds before `expiryDate`. Only after `expiryDate` has passed MAY the provider issue new details. A wallet that
+   needs fresh details therefore waits until the current ones have expired before it calls the callback again.
 5. If the pay request carried an immediate amount for this method and asset, `amount` MUST equal it.
+
+The other direction: a callback without `version` that names a quote issued by a v2 pay request is a v1 request
+(8.1). The provider answers it as v1 answers a callback with a quote it does not know, with the v1 error body and
+HTTP 404, and issues no details for it.
 
 ### 8.3 Response
 
@@ -488,18 +511,19 @@ HTTP 200 with this JSON object:
 | `asset` | string | REQUIRED | The asset of the request. |
 | `amount` | string | REQUIRED | The binding amount as a v2 amount, in units of `asset`. |
 | `expiryDate` | string | REQUIRED | Timestamp until which the binding amount and the payment data are valid. |
-| `minFee` | number | REQUIRED | v1 meaning: minimum fee rate the payment transaction MUST use (gas price in wei for EVM methods, sat/vB for `Bitcoin`); `0` where it does not apply. |
+| `minFee` | number | REQUIRED | v1 meaning: minimum fee rate the payment transaction MUST use (gas price in wei for EVM methods, sat/vB for `Bitcoin`); `0` where it does not apply. It stays a JSON number as in v1, unlike amounts: it is a lower bound on a fee rate, not an amount of an asset to be paid exactly, so a rounding in the last digit cannot make a payment wrong, and v1 parsers can be reused. |
 | `uri` | string | CONDITIONAL | REQUIRED for every method except `Lightning`; absent for `Lightning`. The payment URI of v1 for this method. |
 | `pr` | string | CONDITIONAL | REQUIRED for `Lightning`, absent otherwise. A BOLT11 invoice for exactly `amount`. |
 | `proof` | object or null | REQUIRED | Where and how to send the [proof](#11-crypto-transaction-and-proof); `null` for methods without a proof (`Lightning`, `BinancePay`). |
 | `proof.url` | string | REQUIRED in the object | HTTPS URL of the proof endpoint. |
-| `proof.accepts` | array of strings | REQUIRED in the object | The proof parameters the provider accepts for this method, from `hex`, `tx` and `sender`. Not empty. |
+| `proof.accepts` | array of strings | REQUIRED in the object | The proof parameters the provider accepts for this method, from `hex`, `tx` and `sender`. Not empty, and equal to `proofKinds` of this method in the pay request. |
 | `statusUrl` | string | OPTIONAL | HTTPS URL of the [payment status](#12-payment-status). |
 | `hint` | string | OPTIONAL | Human-readable instructions, as in v1. A wallet MUST NOT derive URLs from it. |
 
 The amount in `uri` or `pr` MUST equal `amount` (for an EIP-681 token transfer: `uint256` equals `amount` times 10 to
 the power of the token's decimals; for a native coin: `value` in the smallest unit; for other schemes: the `amount`
-parameter). `expiryDate` MUST NOT be later than the end of the pending payment and, for `Lightning`, MUST NOT be later
+parameter). The one exception is `BinancePay`: its `uri` is a deep link into the Binance app that carries no amount,
+and the payer confirms the amount inside that app (17.4 item 3). `expiryDate` MUST NOT be later than the end of the pending payment and, for `Lightning`, MUST NOT be later
 than the expiry of the invoice.
 
 `proof.url` and `statusUrl` MUST have the same scheme, host and port as `callback`.
@@ -564,7 +588,8 @@ As in v1, a wallet MAY combine the pay request and the callback in one call:
 
 The provider applies the pay request rules (including `timeout` and `NO_PENDING_PAYMENT`), creates the scan quote,
 and then answers as the callback would answer for that quote, method and asset. The answer is transaction details or
-an error body. The 100 ms rule does not apply to this call; the callback bound does.
+an error body. The 100 ms rule does not apply to this call. The provider answers within `timeout` + 10 s, and the
+wallet waits at least `timeout` + 12 s ([14](#14-timing-rules)).
 
 A wallet MUST use the simplified flow only when the payer has chosen the method and asset for this payment before the
 scan (for example the wallet asked "pay with USDT on Polygon?" before opening the camera). A stored default the payer
@@ -618,9 +643,11 @@ Computer; Lightning; BinancePay), with these changes:
 | `tx` | ONE OF | The transaction hash after the wallet broadcast it; for `Spark` the transfer ID; for `InternetComputer` the transaction ID of a direct transfer. |
 | `sender` | ONE OF | For `InternetComputer` with ICRC-2 approve: the payer's Principal ID. |
 
-Exactly one of `hex`, `tx` and `sender` MUST be present, and it MUST be one that `proof.accepts` lists. A wallet that
-cannot produce any listed kind MUST NOT offer the method for this payment once it sees the details, and SHOULD say so
-to the payer before it sends anything.
+Exactly one of `hex`, `tx` and `sender` MUST be present, and it MUST be one that `proof.accepts` lists. The pay
+request already names the same kinds per method in `methods[].proofKinds`, so a wallet MUST NOT offer a method whose
+non-empty `proofKinds` contains no kind it can send; it then never spends a callback on a method it cannot prove. If
+`proof.accepts` of the details nevertheless differs from `proofKinds` and contains no kind the wallet can send, the
+wallet MUST NOT pay and offers another method.
 
 Per method:
 
@@ -629,7 +656,7 @@ Per method:
 | `Ethereum`, `Arbitrum`, `Optimism`, `Polygon`, `Base`, `BinanceSmartChain` | `hex`, `tx` | v1 named `hex`; known providers also accept `tx`. A provider SHOULD list both. `BinanceSmartChain` uses `ethereum:` with chain ID 56, as in v1. |
 | `Bitcoin`, `Firo` | `hex`, `tx` | As for EVM. |
 | `Monero`, `Zano`, `Solana`, `Tron`, `Cardano` | `tx` | As in v1. |
-| `Spark` | `tx` | The transfer ID. The proof is REQUIRED; the acceptance rules of v1 section "Spark" apply, with "step 3" meaning the v2 callback. |
+| `Spark` | `tx` | The transfer ID. The proof is REQUIRED; the acceptance rules of v1 section "Spark" apply, with "step 3" meaning the v2 callback. Retries follow [11.4](#114-spark-retries). |
 | `InternetComputer` | `sender`, `tx` | ICRC-2 approve (`sender`) or direct transfer (`tx`), as in v1. |
 | `Lightning` | none (`proof` is `null`) | Paying `pr` completes the payment. |
 | `BinancePay` | none (`proof` is `null`) | The deep link in `uri` completes the payment in the Binance app. |
@@ -655,6 +682,28 @@ Errors: `PROOF_PENDING` (HTTP 503, the provider cannot decide yet; the wallet MA
 `PROOF_REJECTED` (HTTP 400, final; the wallet MUST NOT send a second payment for the same details), `QUOTE_EXPIRED`,
 `INVALID_REQUEST`. A provider MUST answer a repeated identical proof from what it already recorded, so that a retry
 after a lost answer is safe.
+
+### 11.4 Spark retries
+
+v1 says: if the Spark proof call returns an error, do not send a second transfer; to retry, fetch the payment details
+again and report the same transfer ID with the quote ID returned there; a quote that has rejected a transfer cannot be
+used again. v2 replaces that procedure as follows:
+
+1. While the provider cannot see the reported transfer yet, or it is still settling, the provider MUST answer
+   `PROOF_PENDING` (HTTP 503), not `PROOF_REJECTED`. The wallet repeats the identical proof (same `quote` of the
+   details, same transfer ID) after `retryAfter`, for at least as long as the details are valid and at most 15 minutes
+   after it sent the transfer. No new quote is needed for this case, which was the usual reason for the v1 retry.
+2. The provider answers `PROOF_REJECTED` only when it has seen the transfer and it fails a v1 acceptance rule (wrong
+   address, wrong amount, created outside the validity of any Spark details of this payment, or assigned to another
+   quote). The quote of these details cannot be used again for a Spark proof, as in v1.
+3. After `PROOF_REJECTED` or `QUOTE_EXPIRED` the wallet MUST NOT send a second transfer. It MAY report the same
+   transfer ID once more under new details: it fetches the v2 pay request again, calls the callback for `Spark` and
+   `BTC`, and sends the same transfer ID with the `quote` of the new details. The provider accepts it there if the
+   transfer meets the v1 acceptance rules for this payment (in particular its exact amount matches the new details
+   and it was created after Spark details were first requested for this payment). This is the v1 procedure with "the
+   quote ID returned there" read as the `quote` of the new transaction details.
+4. The payer's earlier choice of Spark for this payment covers the new callback of item 3; the wallet MUST NOT use
+   this procedure to obtain details for any other method.
 
 ## 12. Payment status
 
@@ -739,7 +788,6 @@ HTTP status: below 500 is final for this request, 500 and above MAY be retried.
 | `QUOTE_EXPIRED` | 404 | callback, proof | The quote is unknown, expired or belongs to another payment. | Fetch the pay request again. |
 | `PAYMENT_NOT_PENDING` | 404 | callback | The payment was completed, cancelled or expired. | Fetch the pay request again. |
 | `METHOD_UNAVAILABLE` | 400 | callback, simplified flow | The method and asset are not offered, currently not available, or the provider could not obtain an amount in time. | Offer another method. |
-| `AMOUNT_MISMATCH` | 400 | callback (LUD-06 path) | `amount` is not the price in millisatoshi. | Final. |
 | `PAYER_DATA_INVALID` | 400 | callback, simplified flow | A mandatory kind is missing or a kind is malformed (`field`). | Correct the payer data or give up. |
 | `INVALID_REQUEST` | 400 | all | A parameter is missing, repeated or malformed (`field`). | Final. |
 | `PROOF_REJECTED` | 400 | proof | The provider refuses the proof for good. | Do not pay again; show the failure. |
@@ -759,10 +807,14 @@ wallets read 429 as a final refusal.
 | Pay request (v2) | The provider sends the complete answer within **100 ms** of receiving the request, measured at its own server, for every single request. Averages or percentiles never excuse an overrun. The only time not counted is the wait of `timeout` while no payment is pending. | MUST |
 | Pay request (v2) | While building the answer, the provider makes no request to a third party and no price lookup. | MUST |
 | `timeout` | At most 10 s. | MUST |
+| Pay request (v2), wallet | The wallet waits at least `timeout` + 1 s for the answer. | MUST |
 | Callback | The provider answers (details or error) within **10 s** of receiving the request. | MUST |
 | Callback | Within 3 s. Within 1 s when the amount needs no third party. | SHOULD |
 | Callback, wallet | The wallet waits at least 12 s before it gives up. | MUST |
-| `expiryDate` | At least 30 s after the details are sent; at least 60 s. | MUST; SHOULD |
+| Simplified flow | The provider answers within `timeout` + 10 s. | MUST |
+| Simplified flow, wallet | The wallet waits at least `timeout` + 12 s before it gives up. | MUST |
+| `expiryDate` | At least 30 s after the details are sent. | MUST |
+| `expiryDate` | At least 60 s after the details are sent. | SHOULD |
 | `expiryDate` | Leaves the provider room to receive a payment sent just before it (for example a funding margin before a third party's own deadline). | SHOULD |
 | `quote.expiration` | At least 60 s after the pay request is sent, unless the pending payment ends earlier. | SHOULD |
 | Proof | The provider answers within 15 s, otherwise `PROOF_PENDING`; the wallet waits at least 20 s. | MUST |
@@ -770,7 +822,7 @@ wallets read 429 as a final refusal.
 
 Rationale: the 100 ms bound makes the scan as fast as a plain LNURL request, so the slowest third party never delays
 the first screen. A provider meets it by keeping what it needs for the answer (the pending payment, its methods and
-assets, the price) in its own store, and by doing every third-party call in the callback or in the background.
+assets, the price) in its own store, and by doing every third-party call in the callback.
 
 ## 15. Refunds and cashback
 
@@ -785,9 +837,6 @@ transaction details and "step 2" meaning the v2 pay request. In particular:
 - A reward to the `cashback` address requires that every request for which matching details were returned carried
   the same `cashback` address.
 
-Because v2 issues details only for the payer's choice, each set of details belongs to one explicit request. This makes
-the matching of funds to details more precise than in v1, where every scan carried amounts for every method.
-
 ## 16. Coexistence with version 1 and migration
 
 ### 16.1 One QR code, three kinds of wallets
@@ -800,22 +849,26 @@ the matching of funds to details more precise than in v1, where every scan carri
 
 ### 16.2 What a v2 provider does for v1 wallets
 
-v1 requires `transferAmounts`, an amount for every method and asset, in the scan answer. That conflicts with the
-100 ms rule for amounts that need a third party. A provider that implements v2:
+v1 requires `transferAmounts`, an amount for every method and asset, in the scan answer. Decision 2, goal 2 and the
+100 ms rule govern v2 answers only; v1 answers stay as v1 defines them. A provider that implements v2:
 
 1. MUST keep answering requests without `version` with v1 answers.
-2. MUST NOT put an amount into a v1 answer that it will not honour for that quote.
-3. For an asset whose amount needs a third party, it does one of these in its v1 answers:
-   - **(a)** it lists the asset in `transferAmounts` only when it already holds a valid amount for it, obtained in the
-     background (for example right after the payment became pending), and leaves it out otherwise; a method with no
-     asset left is listed with `available` false and an empty `assets` array, as v1 already shows for unavailable
-     methods; or
-   - **(b)** it keeps serving v1 as before, obtaining the amounts while the request waits, at the latency of v1.
-4. It SHOULD choose (a). (b) remains allowed because v1 itself is unchanged and sets no latency rule.
+2. MUST keep every v1 answer a valid LUD-06 `payRequest`, as v1 does today: with `tag`, `callback`, `metadata`,
+   `minSendable` and `maxSendable`, and, when it offers Lightning, the `Lightning` entry with its `BTC` amount in
+   `transferAmounts`. It computes these amounts from its own price data, as today. The v2 latency rule does not bind
+   v1 answers. Plain LNURL wallets depend on this answer.
+3. MUST NOT put an amount into a v1 answer that it will not honour for that quote.
+4. For an asset whose amount needs a third party, it MAY do any one of these in its v1 answers:
+   - **(a)** leave the asset out of `transferAmounts`; a method with no asset left is listed with `available` false
+     and an empty `assets` array, as v1 already shows for unavailable methods;
+   - **(b)** list the asset only when it already holds a valid amount for it, obtained in the background (for example
+     right after the payment became pending), and leave it out otherwise as in (a);
+   - **(c)** keep serving v1 as before, obtaining the amounts while the request waits, at the latency of v1.
 
-Reason: existing v1 wallets offer a rail only when `transferAmounts` has an entry with that asset and `available`
-true. Leaving an asset out therefore hides that rail from a v1 wallet without any error, while every other rail keeps
-working; the payer can still pay with another rail or with a v2 wallet. Option (a) also keeps the v1 scan fast.
+This draft recommends none of the three; the choice is open question 4 ([19](#19-open-questions-for-the-owner)).
+All three keep every existing wallet working: v1 wallets offer a rail only when `transferAmounts` has an entry with
+that asset and `available` true, so a left-out asset hides that rail without any error, while every other rail,
+including Lightning for plain LNURL wallets, keeps working.
 
 ### 16.3 Migration path
 
@@ -825,7 +878,8 @@ Providers:
 2. Implement the v2 callback on the same callback URL; the callback tells v2 requests apart by `version=2` and by the
    scan quote, which records the version it was issued for.
 3. Add `proof.url` and, recommended, `statusUrl`.
-4. Move every third-party call out of the scan: into the v2 callback, and for v1 answers into the background (16.2).
+4. Move every third-party call out of the v2 scan into the v2 callback, and choose one of the options of 16.2 for
+   v1 answers.
 5. Keep v1 until the maintainer of the standard sets an end of v1 (see [Open questions](#19-open-questions-for-the-owner)).
 
 Wallets:
@@ -847,8 +901,9 @@ issue details whose amount it cannot honour, and MUST answer `METHOD_UNAVAILABLE
 ### 17.2 Expiry
 
 A wallet MUST NOT start a payment after `expiryDate` and SHOULD NOT start one in the last 10 seconds before it on
-methods whose inclusion can take longer. It then calls the callback again (which returns the same details until they
-expire, or new ones after) or fetches the pay request again. A provider SHOULD set `expiryDate` early enough that a
+methods whose inclusion can take longer. Because a repeated callback returns the same details until they expire
+(8.2 item 4), the wallet then waits until `expiryDate` has passed before it calls the callback again for new details,
+or it fetches the pay request again. A provider SHOULD set `expiryDate` early enough that a
 payment sent at `expiryDate` still reaches it in time.
 
 ### 17.3 Replay and reuse
@@ -872,11 +927,16 @@ Before it asks the payer to confirm, a wallet MUST check that:
 1. every URL it uses (`callback`, `proof.url`, `statusUrl`) is HTTPS, and `proof.url` and `statusUrl` have the scheme,
    host and port of `callback`;
 2. `method` and `asset` of the details equal the choice it requested;
-3. the amount encoded in `uri` or `pr` equals `amount`;
+3. the amount encoded in `uri` or `pr` equals `amount`. For `BinancePay`, whose deep link carries no amount, the
+   wallet instead checks that `uri` is a Binance Pay deep link (scheme `bnc`, host `app.binance.com`), shows `amount`
+   and `asset` to the payer before it opens the link, and tells the payer to compare them with the amount the Binance
+   app shows; the Binance app is where that payment is confirmed;
 4. the URI is a complete payment URI of the chosen method: for EVM methods an EIP-681 URI with the chain ID of the
    method, and for a token the contract the wallet itself knows for that asset on that chain (the wallet MUST NOT
    trust a contract only because the provider names it);
-5. for `Lightning`, the invoice is for the Bitcoin mainnet, for `amount`, and not expired;
+5. for `Lightning`, the invoice is for the Bitcoin mainnet, for `amount`, and not expired, and, as LUD-06 requires,
+   its `description_hash` equals the SHA-256 hash of the `metadata` string of the pay request (the provider MUST
+   issue such invoices);
 6. `expiryDate` has not passed;
 7. its balance covers `amount` plus the network fee at a rate of at least `minFee`.
 
@@ -912,15 +972,17 @@ only in the forms of v1. The status URL reveals only the status of one payment t
 | Step 3 callback with `quote`, `method`, `asset` | Kept, with `version=2`. | Same call, now the only place an amount is obtained. |
 | Transaction details `expiryDate`, `uri`, `pr`, `hint` | Kept; `amount`, `quote`, `method`, `asset`, `minFee`, `proof`, `statusUrl`, `version` added; `blockchain` dropped. | The details are now the single source of the binding amount; `blockchain` duplicated `method`. |
 | Proof URL derived by replacing `/cb` with `/tx` | Changed to the explicit `proof.url`. | Rewriting URLs is fragile (wallets cut it from `hint`); an explicit URL is unambiguous. |
-| Proof parameters `quote`, `method`, `hex`/`tx`/`sender`, `asset` for ICP | Kept; `asset` REQUIRED for all methods; accepted kinds listed in `proof.accepts`. | Existing wallets already send `asset`; providers differ in `hex`/`tx` support. |
+| Proof parameters `quote`, `method`, `hex`/`tx`/`sender`, `asset` for ICP | Kept; `asset` REQUIRED for all methods; accepted kinds listed per method in `methods[].proofKinds` of the pay request and again in `proof.accepts`. | Existing wallets already send `asset`; providers differ in `hex`/`tx` support, and a wallet learns before any callback whether it can prove a method. |
+| LUD-06 callback with `amount` (millisatoshi) | Kept exactly as v1 and LUD-06 define it, outside v2 (no `version`, v1 error bodies). | Plain LNURL wallets depend on it. |
 | Crypto transaction per chain (EVM, Bitcoin, Firo, Monero, Zano, Solana, Tron, Cardano, Spark, ICP, Lightning, BinancePay) | Kept as in v1, with `minFee` from the details. | No reason to change chain handling. |
 | `TaprootAsset` | Kept as a name without defined details. | Unchanged from v1. |
 | Spark acceptance rules and required proof | Kept. | Unchanged. |
+| Spark retry (on error: no second transfer; re-fetch and report the same transfer ID under the new quote) | Changed: a transfer not yet visible gets `PROOF_PENDING` and the same proof is repeated; after `PROOF_REJECTED` or `QUOTE_EXPIRED` the same transfer ID MAY be reported under the quote of new Spark details ([11.4](#114-spark-retries)). | v2 details carry their own quote; the retryable case no longer needs a new quote. |
 | ICP approve and direct transfer | Kept. | Unchanged. |
 | Lightning: paying the invoice completes the payment | Kept; `proof` is `null`. | Unchanged. |
 | BinancePay deep link | Kept; `proof` is `null`. | Unchanged. |
 | Simplified flow | Kept, limited to a choice the payer made before the scan. | Decision 2: no amount without an explicit choice. |
-| Refunds | Kept unchanged. | Matching now works on details issued per choice. |
+| Refunds | Kept unchanged. | Unchanged. |
 | Error bodies (v1 example `statusCode`, `message`, `error`) | Changed to one body with `status`, `reason`, `code` added. | LUD-06 and v2 wallets read it without breaking clients of existing providers. |
 | Payment completion check (not specified in v1) | Added: optional `statusUrl`. | Wallets today poll the pay URL; a status URL says it directly. |
 
@@ -930,9 +992,9 @@ Existing wallets (Tether Wallet 1.11.0 was examined) do three checks around the 
 
 | v1 wallet check | v2 replacement |
 | --- | --- |
-| Offers a rail only when `transferAmounts` has an entry with that method, that asset and `available` true. | Offers a rail only when `methods` has an entry with that method, `available` true, and that asset in `assets`. |
+| Offers a rail only when `transferAmounts` has an entry with that method, that asset and `available` true. | Offers a rail only when `methods` has an entry with that method, `available` true, that asset in `assets`, and a `proofKinds` that is empty or contains a kind the wallet can send. |
 | Asks for the details only when its balance covers the amount and the fee. | Without an amount in the scan, the wallet offers every rail it holds the asset for, asks for the details only after the payer's choice, and then checks that the balance covers `amount` plus the fee (8.4 item 6, 17.4 item 7) before it sends. With an immediate amount it MAY check before the callback. |
-| Checks before sending that the amount still matches the URI (amount changed). | The amount and the URI arrive in one answer; the wallet checks that the amount encoded in `uri` or `pr` equals `amount` (17.4 item 3) and that `expiryDate` has not passed. There is no earlier amount to compare with. |
+| Checks before sending that the amount still matches the URI (amount changed). | The amount and the URI arrive in one answer; the wallet checks that the amount encoded in `uri` or `pr` equals `amount` (17.4 item 3; for `BinancePay` the payer compares in the Binance app) and that `expiryDate` has not passed. There is no earlier amount to compare with. |
 
 Other observed wallet behaviour and how v2 keeps it:
 
@@ -956,8 +1018,12 @@ These points need a decision of the maintainer of the standard. The draft states
    10 s. Keep the v1 default instead?
 3. **End of v1.** Whether and when v1 is deprecated, and whether a provider may stop serving v1 answers after a date.
    Default: no end; v1 stays valid next to v2.
-4. **100 ms for v1 answers.** Should providers that implement v2 also be held to the 100 ms rule for v1 answers
-   (only option (a) of 16.2)? Default: SHOULD, not MUST, because v1 is unchanged.
+4. **Third-party assets in v1 answers.** Which of the options of 16.2 should a provider that implements v2 use for
+   assets whose amount needs a third party: (a) leave them out, (b) list them only with an amount obtained in the
+   background, or (c) obtain them while the v1 request waits? Should one be recommended or required, and should the
+   100 ms rule also bind v1 answers? Option (b) pre-computes amounts for a scan answer, which decision 2 forbids for
+   v2 answers; whether it is acceptable for v1 answers is the owner's call. Default of this draft: all three are
+   allowed (MAY), none is recommended, and the 100 ms rule binds v2 answers only.
 5. **Callback bound.** Is 10 s (MUST) and 3 s (SHOULD) the right bound for obtaining a third-party amount?
 6. **Stored default and the simplified flow.** May a wallet use a stored default method and asset, which the payer did
    not confirm for this payment, in the simplified flow? Default: no (9).
@@ -970,6 +1036,10 @@ These points need a decision of the maintainer of the standard. The draft states
     versions?
 11. **Location of the final text.** When v2 is adopted, does it replace the README, or does the README link a
     versioned specification?
+12. **Lightning description hash.** This draft requires the provider to issue Lightning invoices whose
+    `description_hash` is the SHA-256 hash of `metadata`, and the wallet to check it, as LUD-06 does. Providers whose
+    invoices are minted by another party's LNURL server must then return that server's `metadata` unchanged. Keep
+    this as a MUST?
 
 ## 20. References
 
