@@ -501,7 +501,8 @@ A callback request without `version` is outside v2, like a pay request without `
 LUD-06 path `GET <callback>?amount=<millisatoshi>` without `method`, the second step of LUD-06, and every v1 callback.
 The provider answers such a request exactly as v1 and LUD-06 define it, with v1 and LUD-06 error bodies: on the LUD-06
 path it answers as LUD-06 defines it, with `{"pr": "...", "routes": []}` or an LUD-06 error; this draft adds no
-rule to that path. v2 error codes and the v2 error body are never used for such a request.
+rule to that path. v2 error codes and the v2 error body are never used for such a request. As for the pay request
+(6.1), a callback with `version=1` or with any other value than `2` is treated as if `version` were absent.
 
 ### 8.2 Provider behaviour
 
@@ -600,7 +601,7 @@ Example, USDT on Ethereum:
 }
 ```
 
-Example, Lightning:
+Example, Lightning, for the same CHF 12.50 payment (the BOLT11 amount `133630n` is 0.00013363 BTC):
 
 ```json
 {
@@ -608,10 +609,10 @@ Example, Lightning:
   "quote": "plq_7b2e9d41a0c35f68",
   "method": "Lightning",
   "asset": "BTC",
-  "amount": "0.00015732",
+  "amount": "0.00013363",
   "expiryDate": "2026-12-21T10:05:00.000Z",
   "minFee": 0,
-  "pr": "lnbc157320n1pexampleinvoicedoesnotdecode",
+  "pr": "lnbc133630n1pexampleinvoicedoesnotdecode",
   "proof": null,
   "statusUrl": "https://pay.example.com/lnurlp/status/plp_c81f04a9e3b2d756"
 }
@@ -652,7 +653,9 @@ comparison of `payerdata` and the same exception after `PROOF_REJECTED`.
 
 A provider whose `callback` has another scheme, host or port than its pay URL cannot meet the origin rule of 8.3 on
 this path. It answers such a request with the plain v2 pay request, as if `method`, `asset` and `payerdata` were
-absent; the wallet then continues with the regular flow for the payer's choice.
+absent; the wallet then continues with the regular flow for the payer's choice. The wallet tells the two v2 answers
+apart by their fields: a v2 pay request has `tag` and `methods`; v2 transaction details have `amount` and `proof`
+and no `methods`.
 
 A wallet MUST use the simplified flow only when the payer has chosen the method and asset for this payment before the
 scan (for example the wallet asked "pay with USDT on Polygon?" before opening the camera). A stored default the payer
@@ -691,7 +694,9 @@ describes for the method (EVM chains, Bitcoin and Firo; Monero, Zano, Solana, Tr
 Computer; Lightning; BinancePay), with these changes:
 
 - The fee rate comes from `minFee` of the transaction details, not of the pay request.
-- The wallet MUST finish sending before `expiryDate`.
+- The wallet MUST finish sending before `expiryDate`. A proof of a payment sent in time is accepted until 15 minutes
+  after `expiryDate` ([11.3](#113-proof-response)); a wallet that has sent a payment never pays again for the same
+  pending payment.
 - The proof URL is `proof.url`. The wallet MUST NOT derive it from `callback` (v1: replace `/cb` with `/tx`) or from
   `hint`.
 
@@ -763,9 +768,27 @@ HTTP 200 when the provider accepted the payment:
 Errors: `PROOF_PENDING` (HTTP 503, the provider cannot decide yet; the wallet MAY send the same proof again after
 `retryAfter`, on every method until 15 minutes after it sent the payment, as [11.4](#114-spark-retries) states for
 Spark; after that it stops and relies on the [payment status](#12-payment-status) or the register),
-`PROOF_REJECTED` (HTTP 400, final; the wallet MUST NOT send a second payment for the same details), `QUOTE_EXPIRED`,
-`INVALID_REQUEST`. A provider MUST answer a repeated identical proof from what it already recorded, so that a retry
-after a lost answer is safe.
+`PROOF_REJECTED` (HTTP 400, final), `QUOTE_EXPIRED`, `INVALID_REQUEST`. A provider MUST answer a repeated identical
+proof from what it already recorded, so that a retry after a lost answer is safe.
+
+**Proof window.** The `quote` of issued details stays valid at the proof endpoint until 15 minutes after their
+`expiryDate`, for a payment the wallet sent before `expiryDate` (a `tx` or `sender` proof). Within that window the
+provider MUST NOT answer `QUOTE_EXPIRED` to such a proof; it answers `PROOF_PENDING` until it can decide, and then
+200 or `PROOF_REJECTED`. It judges whether the payment was sent in time from the evidence of the method (for example
+the time the transaction was first seen or included, or the creation time of a Spark transfer). This window matches
+the 15-minute repetition limit above and covers wallets that wait minutes for an on-chain hash.
+
+The provider answers `QUOTE_EXPIRED` at the proof endpoint only when the `quote` is unknown, belongs to another
+payment, or is past that window, or for a `hex` proof received after `expiryDate`: a `hex` proof is a transaction the
+wallet has not broadcast, so nothing was paid, and the provider MUST NOT broadcast it.
+
+**No second payment.** On every method, a wallet that has already sent a payment for some details (broadcast a
+transaction, made a transfer, approved an allowance, paid an invoice or opened the BinancePay deep link) MUST NOT pay
+again for that pending payment after any proof answer, whether `PROOF_PENDING`, `PROOF_REJECTED`, `QUOTE_EXPIRED` or
+a timeout. It follows `statusUrl` ([12](#12-payment-status)) or leaves the decision to the register; refunds follow
+[15](#15-refunds-and-cashback). For Spark, [11.4](#114-spark-retries) describes how the same transfer may be reported
+again. Only a wallet whose `hex` proof was refused with `QUOTE_EXPIRED`, and which therefore paid nothing, MAY fetch
+the pay request again and start over.
 
 ### 11.4 Spark retries
 
@@ -875,7 +898,7 @@ HTTP status: below 500 is final for this request, 500 and above MAY be retried.
 | --- | --- | --- | --- | --- |
 | `NO_PENDING_PAYMENT` | 404 | pay request, simplified flow | No payment is pending at this register. | Tell the payer; MAY ask again with `timeout`. |
 | `UNKNOWN_LINK` | 404 | all | The link or payment ID does not exist. | Show an invalid link. |
-| `QUOTE_EXPIRED` | 404 | callback, proof | The quote is unknown, expired or belongs to another payment. | Fetch the pay request again. |
+| `QUOTE_EXPIRED` | 404 | callback, proof | Callback: the quote is unknown, expired or belongs to another payment. Proof: the quote is unknown, belongs to another payment or is past the proof window, or a `hex` proof arrived after `expiryDate` (11.3). | Callback: fetch the pay request again. Proof: a wallet that has sent a payment MUST NOT pay again; it follows `statusUrl` or the register (Spark: 11.4). Only after a refused `hex` proof, which paid nothing, MAY it fetch the pay request again. |
 | `PAYMENT_NOT_PENDING` | 404 | callback, simplified flow | The payment was completed, cancelled or expired, or it ends too soon for details valid at least 30 s (8.3). | Fetch the pay request again. |
 | `METHOD_UNAVAILABLE` | 400 | callback, simplified flow | The method and asset are not offered, currently not available, or the provider could not obtain an amount in time. | Offer another method. |
 | `PAYER_DATA_INVALID` | 400 | callback, simplified flow | A mandatory kind is missing or a kind is malformed (`field`). | Correct the payer data or give up. |
@@ -908,6 +931,7 @@ wallets read 429 as a final refusal.
 | `expiryDate` | Leaves the provider room to receive a payment sent just before it (for example a funding margin before a third party's own deadline). | SHOULD |
 | `quote.expiration` | At least 60 s after the pay request is sent, unless the pending payment ends earlier. | SHOULD |
 | Proof | The provider answers within 15 s, otherwise `PROOF_PENDING`; the wallet waits at least 20 s. | MUST |
+| Proof window | The `quote` of issued details stays valid at the proof endpoint for a payment sent before `expiryDate` until 15 minutes after `expiryDate` ([11.3](#113-proof-response)). | MUST |
 | Status | `wait` at most 25 s. | MUST |
 | Status, wallet | The wallet waits at least `wait` + 10 s, choosing `wait` so that this fits its HTTP client. | MUST |
 | Proof repetition, wallet | After `PROOF_PENDING` the wallet repeats the same proof at most until 15 minutes after it sent the payment (for Spark the transfer), on every method ([11.3](#113-proof-response), [11.4](#114-spark-retries)). | MUST |
@@ -988,8 +1012,11 @@ Wallets:
 
 The transaction details are an offer the provider is bound to: a payment of exactly `amount` of `asset` on `method`,
 made as `uri` or `pr` describes and sent before `expiryDate`, MUST be accepted by the provider for the pending payment
-unless the payment was already completed by other funds; in that case the refund rules apply. A provider MUST NOT
-issue details whose amount it cannot honour, and MUST answer `METHOD_UNAVAILABLE` instead.
+unless the payment was already completed by other funds; in that case the refund rules apply. Its proof is accepted
+within the proof window of [11.3](#113-proof-response), up to 15 minutes after `expiryDate`, and never refused with
+`QUOTE_EXPIRED` inside it. A provider MUST NOT issue details whose amount it cannot honour, and MUST answer
+`METHOD_UNAVAILABLE` instead. A wallet that has sent a payment MUST NOT pay again for the same pending payment, on any
+method (11.3).
 
 ### 17.2 Expiry
 
@@ -1029,7 +1056,7 @@ Before it asks the payer to confirm, a wallet MUST check that:
 4. the URI is a complete payment URI of the chosen method: for EVM methods an EIP-681 URI with the chain ID of the
    method, and for a token the contract the wallet itself knows for that asset on that chain (the wallet MUST NOT
    trust a contract only because the provider names it);
-5. for `Lightning`, the invoice is for the Bitcoin mainnet, for `amount`, and not expired;
+5. for `Lightning`, the invoice is for the Bitcoin mainnet and not expired (its amount is checked by item 3);
 6. `expiryDate` has not passed;
 7. its balance covers `amount` plus the network fee at a rate of at least `minFee`.
 
