@@ -108,7 +108,7 @@ Step-level fields of a request step:
 | --- | --- |
 | `request` | The HTTP request, below. |
 | `expect` | What the answer must meet, below. |
-| `expectIf` | For a step whose `expect.status` allows several values: a list of entries, each with `status` and `body` (as in `expect.body`); the entry whose `status` equals the answer's status applies in addition to `expect`. It stands at step level, next to `expect`. |
+| `expectIf` | For a step whose `expect.status` allows several values: a list of entries, each with `status` and `body` (as in `expect.body`); the entry whose `status` equals the answer's status applies in addition to `expect`. An entry may add `when`, a relation (below) on captured values, `$sentAt` or `$receivedAt`; it then applies only when that relation holds, so that two entries with the same status can pin one result by time. It stands at step level, next to `expect`. |
 | `repeat` | `{"max": n, "intervalMs": t}`: send the request up to `max` times, `intervalMs` (default 0) apart, until `expect` (and `expectIf`) holds; fail if it never holds. `{$iteration}` is the number of the current repetition (1, 2, ...). |
 | `retryOn503` | `{"untilMs": t}`: while the answer is HTTP 503 (`PROOF_PENDING` or another), repeat the same request after `retryAfter` (default 1 s), for at most `untilMs` ms from the first submission; then judge the last answer. |
 

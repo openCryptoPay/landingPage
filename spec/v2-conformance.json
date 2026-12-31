@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.6.1",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -5972,6 +5972,139 @@
       ]
     },
     {
+      "id": "V2-PROOF-015",
+      "profiles": [
+        "v2"
+      ],
+      "section": "11.3",
+      "title": "A repeat of an accepted proof after the proof window gets QUOTE_EXPIRED (item 3), not the recorded result",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment",
+        "evm-token",
+        "evm-proof-tx",
+        "testnet-payment"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "details",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-details"
+            },
+            "timing": {
+              "maxMs": 10000
+            },
+            "capture": {
+              "dQuote": "quote",
+              "amount": "amount",
+              "expiryDate": "expiryDate",
+              "proofUrl": "proof.url",
+              "statusUrl": "statusUrl",
+              "uri": "uri",
+              "pr": "pr",
+              "detailsAt": "$receivedAt"
+            }
+          }
+        },
+        {
+          "name": "pay",
+          "action": "payUri",
+          "args": {
+            "uri": "{uri}"
+          }
+        },
+        {
+          "name": "proof",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}",
+              "tx": "{proofValue}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-proof-ok"
+            }
+          },
+          "retryOn503": {
+            "untilMs": 900000
+          }
+        },
+        {
+          "name": "windowEnd",
+          "action": "waitUntil",
+          "args": {
+            "var": "expiryDate",
+            "offsetMs": 905000
+          }
+        },
+        {
+          "name": "repeat",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}",
+              "tx": "{proofValue}"
+            }
+          },
+          "expect": {
+            "status": 404,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "QUOTE_EXPIRED"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "V2-STATUS-001",
       "profiles": [
         "v2"
@@ -7893,7 +8026,8 @@
             },
             "capture": {
               "quoteLoser": "quote.id",
-              "callback": "callback"
+              "callback": "callback",
+              "quoteLoserExpiration": "quote.expiration"
             }
           }
         },
@@ -8058,7 +8192,39 @@
             "timing": {
               "maxMs": 10000
             }
-          }
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "when": {
+                "left": {
+                  "var": "$sentAt"
+                },
+                "right": {
+                  "var": "quoteLoserExpiration"
+                },
+                "compare": "notAfter"
+              },
+              "body": {
+                "errorCode": "PAYMENT_NOT_PENDING"
+              }
+            },
+            {
+              "status": 404,
+              "when": {
+                "left": {
+                  "var": "$sentAt"
+                },
+                "right": {
+                  "var": "quoteLoserExpiration"
+                },
+                "compare": "after"
+              },
+              "body": {
+                "errorCode": "QUOTE_EXPIRED"
+              }
+            }
+          ]
         },
         {
           "name": "pollV1",

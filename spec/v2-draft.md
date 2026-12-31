@@ -982,8 +982,8 @@ Spark; after that it stops and relies on the [payment status](#12-payment-status
 `TEMPORARILY_UNAVAILABLE` (HTTP 503) and `INTERNAL_ERROR` (HTTP 500). After any answer of HTTP 500 or above the
 wallet MAY repeat the same proof under the same 15-minute limit as after `PROOF_PENDING`; it never pays again for it
 (see "No second payment" below). A provider MUST answer a repeated identical proof from what it already recorded
-(`PROOF_PENDING` until it decides, then 200 or `PROOF_REJECTED`), so that a retry after a lost answer is safe; the
-recorded result wins over every rule below.
+(`PROOF_PENDING` until it decides, then 200 or `PROOF_REJECTED`), so that a retry after a lost answer is safe; inside
+the proof window the recorded result wins over items 6 to 12 below; after the window item 3 applies.
 
 The provider takes the version of the proof from its `quote` (6.2). It MUST check a proof in this order and answer
 the first result that applies:
@@ -1201,7 +1201,7 @@ The twelve codes are the maximum set; a provider uses only those its behaviour c
 | --- | --- | --- | --- | --- |
 | `NO_PENDING_PAYMENT` | 404 | pay request, simplified flow | No payment is pending at this register. | Tell the payer; MAY ask again with `timeout`. |
 | `UNKNOWN_LINK` | 404 | all | The link or payment ID does not exist. | Show an invalid link. |
-| `QUOTE_EXPIRED` | 404 | callback, proof | Callback: the quote is unknown, expired or belongs to another payment, or was issued by a v1 answer (8.2 item 1). Proof: the quote is unknown, belongs to another payment or is past the proof window, or a `hex` proof whose signed transaction the provider had not received before `expiryDate` (11.3); never for a repeat of a proof received in time, which gets the recorded result. | Callback: fetch the pay request again. Proof: a wallet that has sent a payment MUST NOT pay again; it follows `statusUrl` or the register (Spark: 11.4). A `hex` wallet has sent a payment once any submission of that signed transaction was answered 200 or 500 and above, or got no answer. A `hex` proof answered with an error status from 400 to 499 (this code included) on its first submission paid nothing; then the wallet MAY fetch the pay request again (11.3). |
+| `QUOTE_EXPIRED` | 404 | callback, proof | Callback: the quote is unknown, expired or belongs to another payment, or was issued by a v1 answer (8.2 item 1). Proof: the quote is unknown, belongs to another payment or is past the proof window, or a `hex` proof whose signed transaction the provider had not received before `expiryDate` (11.3); never, inside the proof window, for a repeat of a proof received in time, which gets the recorded result. | Callback: fetch the pay request again. Proof: a wallet that has sent a payment MUST NOT pay again; it follows `statusUrl` or the register (Spark: 11.4). A `hex` wallet has sent a payment once any submission of that signed transaction was answered 200 or 500 and above, or got no answer. A `hex` proof answered with an error status from 400 to 499 (this code included) on its first submission paid nothing; then the wallet MAY fetch the pay request again (11.3). |
 | `PAYMENT_NOT_PENDING` | 404 | callback, simplified flow | The payment was completed (also by a payment of another wallet or of the other version, 16.5), cancelled or expired, or it ends too soon for details valid at least 30 s (8.3). | Fetch the pay request again. |
 | `METHOD_UNAVAILABLE` | 400 | callback, simplified flow | The method and asset are not offered, currently not available, or the provider could not obtain an amount in time. | Offer another method. |
 | `PAYER_DATA_INVALID` | 400 | callback, simplified flow | A mandatory kind is missing or a kind is malformed; `field` (REQUIRED) names the kind. | Correct the payer data or give up. |
@@ -1437,7 +1437,7 @@ provider, the cases `OC-*` a v2-only provider. The conformance set `spec/v2-conf
 | `PC-08` | The losing wallet calls the callback after the payment ended. | v2: `PAYMENT_NOT_PENDING`, HTTP 404, or `QUOTE_EXPIRED`, HTTP 404, once its scan quote has expired. v1: HTTP 404, v1 body (16.5 item 5). |
 | `PC-09` | The losing wallet fetches the pay request after the payment ended. | v2: `NO_PENDING_PAYMENT`, HTTP 404, or the next payment; v1: the v1 404 answer, or the next payment (16.5 item 5). |
 | `PC-10` | The losing wallet had already paid and sends its proof. | v2: `PROOF_PENDING`, HTTP 503, while the provider cannot see the payment yet (11.3 item 9), then `PROOF_REJECTED`, HTTP 400, as the final answer, also for a `hex` proof received after `expiryDate` (11.3 item 10); v1: v1 error, HTTP 400. A `hex` transaction is not broadcast; received funds are refunded under 15 (16.5 item 6). |
-| `PC-11` | The same payment is paid once under a v1 quote and once under v2 details. | The first booked completes it; the second is handled as `PC-10`: under v2 `PROOF_PENDING` while unseen, then `PROOF_REJECTED`, and a refund under 15 (16.5 items 4 and 6). |
+| `PC-11` | The same payment is paid once under a v1 quote and once under v2 details. | The first booked completes it; the second is handled as `PC-10`: under v2 `PROOF_PENDING` while unseen, then `PROOF_REJECTED`, and a refund under 15 (16.5 items 4 and 6); payments without a proof: refund (16.5 item 6). |
 | `PC-12` | A proof shaped like v1 (no `asset`) names a v2 quote. | Judged as v2: `INVALID_REQUEST`, HTTP 400, `field` `asset`; nothing broadcast (11.3, 16.5 item 7). |
 | `PC-13` | A proof with v2 parameters names a v1 quote. | Judged and answered as v1, without `version` (6.2, 16.5 item 7). |
 | `PC-14` | A proof names a quote the provider does not know. | `QUOTE_EXPIRED`, HTTP 404, v2 body (6.2). |
@@ -1456,7 +1456,7 @@ provider, the cases `OC-*` a v2-only provider. The conformance set `spec/v2-conf
 | `OC-08` | v1 proof. | Unknown quote: `QUOTE_EXPIRED`, HTTP 404; v2 quote without `asset`: `INVALID_REQUEST`, HTTP 400, `field` `asset`; nothing broadcast (16.4 item 4). |
 | `OC-09` | A v1 OpenCryptoPay wallet scans. | It pays the LUD-06 amount over Lightning as a plain LNURL wallet, or pays nothing; no payment is lost (16.4). |
 | `OC-10` | A v2 wallet receives an answer without `version` and without `transferAmounts`. | Not an OpenCryptoPay answer: the wallet pays it as plain LUD-06 over Lightning or pays nothing (6.2). |
-| `OC-11` | A LUD-06 Lightning payment and a v2 payment for the same pending payment. | The first booked completes it; the second is handled as `PC-10`: `PROOF_PENDING` while unseen, then `PROOF_REJECTED`, and a refund under 15 (16.4 item 6). |
+| `OC-11` | A LUD-06 Lightning payment and a v2 payment for the same pending payment. | The first booked completes it; the second is handled as `PC-10`: `PROOF_PENDING` while unseen, then `PROOF_REJECTED`, and a refund under 15 (16.4 item 6); payments without a proof: refund (16.5 item 6). |
 | `OC-12` | Every request with `version=2`. | Identical to a parallel provider's v2 answers (16.4). |
 
 ## 17. Security considerations
