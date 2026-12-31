@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -7734,6 +7734,9 @@
               "kind": "v2-error",
               "errorCode": "PROOF_REJECTED"
             }
+          },
+          "retryOn503": {
+            "untilMs": 900000
           }
         },
         {
@@ -9630,6 +9633,9 @@
               "kind": "v2-error",
               "errorCode": "PROOF_REJECTED"
             }
+          },
+          "retryOn503": {
+            "untilMs": 900000
           }
         },
         {
