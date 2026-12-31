@@ -221,6 +221,8 @@ The entries of `actions` describe each action; their arguments (`args`) are:
 | `spark-transfer` | Sends a Spark regtest transfer to the address of the details, the amount changed by `amountDelta` satoshi; returns the transfer ID. |
 | `callback-other-origin` | The callback URL gets another host than the pay URL. |
 | `payment-without-lightning` | The pending payment offers no Lightning. |
+| `hold-visibility` | From now on the provider does not see new transactions and transfers of `method`, as if its node had not received them yet (for example by pausing the node's peer connections in the test network), until `release-visibility`. Lets a case send a proof for a payment the provider cannot see yet. |
+| `release-visibility` | Ends `hold-visibility` for `method`; the provider then sees the held transactions as its node receives them. |
 | `refund-report` | Reports how received funds were handled (booked for the payment or refunded); read by `assertRefund`. |
 
 ## Running the set

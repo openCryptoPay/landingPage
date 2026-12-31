@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -7973,7 +7973,7 @@
         "parallel"
       ],
       "section": "16.5",
-      "title": "The same payment paid under v1 (wins) and under v2: the second is refused and refunded",
+      "title": "The same payment paid under v1 (wins) and under v2: the second gets PROOF_PENDING while unseen, then PROOF_REJECTED, and is refunded",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -7982,7 +7982,7 @@
         "testnet-payment",
         "provider-fixture"
       ],
-      "fixture": "refund-report: the provider's test hook reports how received funds were handled (booked or refunded).",
+      "fixture": "refund-report: the provider's test hook reports how received funds were handled (booked or refunded); hold-visibility and release-visibility: the provider does not see new transactions of `method` until the release.",
       "covers": [
         "PC-11",
         "PC-10"
@@ -8181,6 +8181,14 @@
           ]
         },
         {
+          "name": "hold",
+          "action": "fixture",
+          "args": {
+            "hook": "hold-visibility",
+            "method": "{v1Method}"
+          }
+        },
+        {
           "name": "payV2",
           "action": "payUri",
           "args": {
@@ -8188,7 +8196,35 @@
           }
         },
         {
-          "name": "proofV2",
+          "name": "proofV2Unseen",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{v1Method}",
+              "asset": "{v1Asset}",
+              "tx": "{proofValue}"
+            }
+          },
+          "expect": {
+            "status": 503,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_PENDING"
+            }
+          }
+        },
+        {
+          "name": "release",
+          "action": "fixture",
+          "args": {
+            "hook": "release-visibility",
+            "method": "{v1Method}"
+          }
+        },
+        {
+          "name": "proofV2Seen",
           "request": {
             "method": "GET",
             "url": "{proofUrl}",
@@ -9644,6 +9680,255 @@
           "args": {
             "txHash": "{txHash}",
             "ms": 60000
+          }
+        }
+      ]
+    },
+    {
+      "id": "V2O-013",
+      "profiles": [
+        "v2-only"
+      ],
+      "section": "11.3",
+      "title": "LUD-06 Lightning payment wins: a later v2 tx payment gets PROOF_PENDING while unseen, then PROOF_REJECTED, and is refunded",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment",
+        "evm-token",
+        "evm-proof-tx",
+        "testnet-payment",
+        "provider-fixture"
+      ],
+      "fixture": "hold-visibility: the provider does not see new transactions of `method` until release-visibility; refund-report reads how the funds were handled.",
+      "covers": [
+        "OC-11"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "details",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-details"
+            },
+            "timing": {
+              "maxMs": 10000
+            },
+            "capture": {
+              "dQuote": "quote",
+              "amount": "amount",
+              "expiryDate": "expiryDate",
+              "proofUrl": "proof.url",
+              "statusUrl": "statusUrl",
+              "uri": "uri",
+              "pr": "pr",
+              "detailsAt": "$receivedAt"
+            }
+          }
+        },
+        {
+          "name": "scanL",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "lud06-pay-request"
+            },
+            "capture": {
+              "callbackL": "callback",
+              "minSendable": "minSendable"
+            }
+          }
+        },
+        {
+          "name": "invoice",
+          "request": {
+            "method": "GET",
+            "url": "{callbackL}",
+            "query": {
+              "amount": "{minSendable}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "lud06-invoice"
+            },
+            "capture": {
+              "prL": "pr"
+            }
+          }
+        },
+        {
+          "name": "pay",
+          "action": "payInvoice",
+          "args": {
+            "pr": "{prL}"
+          }
+        },
+        {
+          "name": "ended",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "hold",
+          "action": "fixture",
+          "args": {
+            "hook": "hold-visibility",
+            "method": "{evmMethod}"
+          }
+        },
+        {
+          "name": "payV2",
+          "action": "payUri",
+          "args": {
+            "uri": "{uri}"
+          }
+        },
+        {
+          "name": "proofUnseen",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}",
+              "tx": "{proofValue}"
+            }
+          },
+          "expect": {
+            "status": 503,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_PENDING"
+            }
+          }
+        },
+        {
+          "name": "release",
+          "action": "fixture",
+          "args": {
+            "hook": "release-visibility",
+            "method": "{evmMethod}"
+          }
+        },
+        {
+          "name": "proofSeen",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}",
+              "tx": "{proofValue}"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_REJECTED"
+            }
+          },
+          "retryOn503": {
+            "untilMs": 900000
+          }
+        },
+        {
+          "name": "refund",
+          "action": "assertRefund",
+          "args": {
+            "proofValue": "{proofValue}"
           }
         }
       ]

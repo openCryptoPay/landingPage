@@ -992,7 +992,9 @@ the first result that applies:
 8. The provider cannot see the reported transaction, user operation, transfer or approval yet, or cannot decide on
    it yet: `PROOF_PENDING`, on every method (as [11.4](#114-spark-retries) states for Spark), also when the pending
    payment was completed by another payment meanwhile. A provider MUST NOT answer `PROOF_REJECTED` for a
-   transaction or transfer it cannot see yet; an unseen transaction always gets `PROOF_PENDING` first.
+   transaction or transfer it cannot see yet; an unseen transaction always gets `PROOF_PENDING` first. A `hex`
+   proof carries the transaction itself, so the provider sees it on receipt; it may still answer `PROOF_PENDING`
+   while it cannot decide.
 9. The pending payment was completed by another payment: the proof is a double payment. Once the provider sees it,
    it does not book it, answers `PROOF_REJECTED`, also for a `hex` proof received after `expiryDate`, and refunds
    funds it received under [15](#15-refunds-and-cashback) ([16.5](#165-parallel-operation); Proposal P14,
