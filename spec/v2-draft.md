@@ -348,7 +348,7 @@ HTTP 200 with this JSON object. Fields marked "v1" have the meaning of the same 
 | `callback` | string | REQUIRED | HTTPS URL of the [callback](#8-transaction-details-callback) (LUD-06). |
 | `minSendable` | number | CONDITIONAL | LUD-06, millisatoshi. REQUIRED when the `Lightning` method carries an immediate `BTC` amount; it then equals that amount in millisatoshi. Otherwise absent. |
 | `maxSendable` | number | CONDITIONAL | Same as `minSendable`, with the same value. |
-| `metadata` | string | REQUIRED | LUD-06 metadata, a JSON-encoded array; at least one `text/plain` entry describing the payment. |
+| `metadata` | string | REQUIRED | LUD-06 metadata, a JSON-encoded array with exactly one `text/plain` entry describing the payment (LUD-06). |
 | `payerData` | object | OPTIONAL | [Payer data](#10-payer-data) record (LUD-18 with the v1 kinds). |
 | `displayName` | string | REQUIRED | v1: name of the shop or register shown to the payer. |
 | `standard` | string | REQUIRED | `OpenCryptoPay`. |
@@ -595,7 +595,9 @@ A callback request without `version` is outside v2, like a pay request without `
 LUD-06 path `GET <callback>?amount=<millisatoshi>` without `method`, the second step of LUD-06, and every v1 callback.
 A parallel provider answers such a request exactly as v1 and LUD-06 define it, with v1 and LUD-06 error bodies: on the
 LUD-06 path it answers as LUD-06 defines it, with `{"pr": "...", "routes": []}` or an LUD-06 error, for the pending
-payment and independent of any v2 quote; this draft adds no rule to that path. A v2-only provider answers it as
+payment and independent of any v2 quote. The only rule this draft adds to that path: an `amount` that does not equal
+the LUD-06 amount (`minSendable`) of the pending payment gets HTTP 400 with the LUD-06 error body, as at a v2-only
+provider (16.4 item 2; Proposal P13, section 19). A v2-only provider answers it as
 [16.4](#164-providers-that-serve-v2-only) defines. v2 error codes and the v2 error body are never used for such a
 request. As for the pay request (6.1), a callback with `version=1` or with any other value than `2` is treated as if
 `version` were absent.
@@ -1069,7 +1071,8 @@ When the transaction details carry `statusUrl`, the wallet MAY follow the paymen
 
 `GET <statusUrl>[?wait=<seconds>]`
 
-`wait` is a whole number from `0` to `25`; absent means `0`. While the status is `Pending`, the provider holds the
+`wait` is a whole number from `0` to `25`; absent means `0`, and a value above `25` is treated as `25` (the request is
+answered as usual, HTTP 200 with the status, after at most 25 s). While the status is `Pending`, the provider holds the
 request up to `wait` seconds and answers as soon as the status changes or the time is up. The wallet waits at least
 `wait` + 10 s for the answer; a wallet whose HTTP client cannot wait that long chooses a smaller `wait`. On a timeout
 it MAY ask again; a timeout says nothing about the payment.
@@ -1302,8 +1305,8 @@ answer for an OpenCryptoPay pay request (Proposal P13, section 19).
    unparseable `timeout` is `0`, and a value above `10` is `10`. Then:
    - **a. A payment is pending and the provider offers `Lightning` with `BTC` for it, available:** HTTP 200 with a
      LUD-06 pay request: `tag` (`payRequest`), `callback`, `minSendable` and `maxSendable`, both equal to the price in
-     millisatoshi, computed from the provider's own price data without a third party, and `metadata` with at least one
-     `text/plain` entry. The provider MUST NOT put an amount into it that it will not honour (item 2). It MAY add
+     millisatoshi, computed from the provider's own price data without a third party, and `metadata` with exactly one
+     `text/plain` entry (LUD-06). The provider MUST NOT put an amount into it that it will not honour (item 2). It MAY add
      fields that other LUDs define, with their LUD meaning (for example `commentAllowed` of LUD-12, or `payerData` of
      LUD-18 with LUD-18 kinds only). It MUST NOT carry any other field of [7.2](#72-response): no `version`,
      `standard`, `possibleStandards`, `transferAmounts`, `quote`, `requestedAmount`, `methods`, `id`, `externalId`,
@@ -1386,7 +1389,7 @@ The conformance set `spec/v2-conformance.json` tests every case.
 | --- | --- | --- |
 | `PC-01` | v1 scan, then a v2 callback with the v1 quote. | `QUOTE_EXPIRED`, HTTP 404, v2 body; no details (8.2). |
 | `PC-02` | v2 scan, then a v1 callback (no `version`) with the v2 quote. | HTTP 404, v1 body; no details (8.2). |
-| `PC-03` | v2 scan, then the LUD-06 callback `?amount=` (no `version`). | Answered as LUD-06 for the pending payment, independent of the v2 quote: `pr` for the LUD-06 amount of the v1 answer, otherwise a LUD-06 error (8.1). |
+| `PC-03` | v2 scan, then the LUD-06 callback `?amount=` (no `version`). | Answered as LUD-06 for the pending payment, independent of the v2 quote: `pr` for the LUD-06 amount of the v1 answer, otherwise HTTP 400 with a LUD-06 error (8.1). |
 | `PC-04` | Pay request or callback with `version=1` or `version=3`. | Treated as without `version`: v1 answer (6.1, 8.1). |
 | `PC-05` | One wallet asks v1, another v2, for the same pending payment. | Each gets its own quote and, after its callback, its own details; both stay valid until their own expiry (16.5 item 3). |
 | `PC-06` | Two wallets of the same version scan the same payment at once. | Each gets its own scan quote and its own details (7.2, 16.5 item 3). |
@@ -1521,7 +1524,7 @@ only in the forms of v1. The status URL reveals only the status of one payment t
 | Proof URL derived by replacing `/cb` with `/tx` | Changed to the explicit `proof.url`. | Rewriting URLs is fragile (wallets cut it from `hint`); an explicit URL is unambiguous. |
 | Proof parameters `quote`, `method`, `hex`/`tx`/`sender`, `asset` for ICP | Kept; `asset` REQUIRED for all methods; accepted kinds listed per method in `methods[].proofKinds` of the pay request and again in `proof.accepts`; `userOp` added as an OPTIONAL kind for ERC-4337 user-operation hashes on EVM methods, while `tx` stays a transaction hash (Proposal P8, section 19). | Existing wallets already send `asset`; providers differ in `hex`/`tx` support, and a wallet learns before any callback whether it can prove a method. One meaning per kind keeps two implementations interoperable. |
 | Lightning invoice description (v1 sets no rule) | Added: `description_hash` is SHA-256 of `metadata` alone (provider MUST); the wallet SHOULD check it (Proposal P12, section 19). | Lets the wallet tie the invoice to what it showed; the current LUD-06 no longer requires it, so the draft states it itself. |
-| LUD-06 callback with `amount` (millisatoshi) | Kept exactly as v1 and LUD-06 define it, outside v2 (no `version`, v1 error bodies). | Plain LNURL wallets depend on it. |
+| LUD-06 callback with `amount` (millisatoshi) | Kept outside v2 (no `version`): LUD-06 answers and LUD-06 error bodies, at every provider (8.1, 16.4). | Plain LNURL wallets depend on it. |
 | Crypto transaction per chain (EVM, Bitcoin, Firo, Monero, Zano, Solana, Tron, Cardano, Spark, ICP, Lightning, BinancePay) | Kept as in v1, with `minFee` from the details. | No reason to change chain handling. |
 | `TaprootAsset` | Kept as a name without defined details. | Unchanged from v1. |
 | Spark acceptance rules and required proof | Kept. | Unchanged. |
@@ -1673,7 +1676,8 @@ decisions of [2](#2-why-version-2) are not open here.
   `minSendable` equal to `maxSendable` when it offers Lightning for the pending payment, otherwise the LUD-06 error body
   with HTTP 400 (no Lightning) or 404 (no pending payment, unknown link); `timeout` as in 7.1; the LUD-06 callback with
   `amount` and nothing else outside v2; the 100 ms rule as a SHOULD ([16.4](#164-providers-that-serve-v2-only),
-  [14](#14-timing-rules)).
+  [14](#14-timing-rules)). On the LUD-06 path a wrong `amount` gets HTTP 400 with the LUD-06 error body at every v2
+  provider, parallel or v2-only (8.1).
 - Reason: plain LNURL wallets keep paying over Lightning; a v1 wallet cannot mistake the answer for an OpenCryptoPay
   pay request without amounts and gets no quote under which it could lose funds; the LUD-06 error body is the one
   error form every LNURL wallet reads; the HTTP statuses follow what existing wallets read (404 nothing to pay, 400

@@ -6,6 +6,8 @@ change is announced in this repository. It is plain JSON so that every implement
 tooling. All values are invented (`pay.example.com`, invented quotes and hashes); the set names no real endpoint,
 holds no secret and never requires real money.
 
+This file describes every field, constraint, function, action and hook the set uses.
+
 ## Top level
 
 | Field | Meaning |
@@ -13,14 +15,56 @@ holds no secret and never requires real money.
 | `version` | Version of the set (semantic versioning). |
 | `spec` | The document the set tests: `spec/v2-draft.md`. |
 | `specRevision` | The revision date of the draft the set was written against. |
+| `description` | One paragraph about the set. |
 | `profiles` | The four profiles with their meaning: `v2`, `v1`, `parallel` (v1 and v2 by one provider), `v2-only`. |
 | `providerKinds` | Which profiles a provider of each kind runs: v1-only `v1`; parallel `v2`, `v1`, `parallel`; v2-only `v2`, `v2-only`. |
 | `errorCodes` | The error codes of section 13.2 with their HTTP status. |
-| `registry` | The registered method names (1.1) and proof kinds (11.2). |
-| `bodyKinds` | Named body shapes (`v2-pay-request`, `v2-details`, `v2-error`, `v1-pay-request`, `lud06-pay-request`, `lud06-error`, ...), each with `required` and `forbidden` fields and the section that defines it. |
-| `fixtures` | What a case may need from the test environment, with the variables each fixture provides. |
-| `actions` | Steps that are not HTTP requests (pay an invoice, sign a transaction, drive a provider test hook, wait). |
+| `registry` | `methods`: the registered method names (1.1); `proofKinds`: the proof kinds (11.2). |
+| `bodyKinds` | Named body shapes, below. |
+| `fixtures` | What a case may need from the test environment, below. |
+| `actions` | Steps that are not HTTP requests, below; the value of each entry is its description. |
 | `cases` | The test cases. |
+
+### Body kinds
+
+Each entry of `bodyKinds` (`v2-pay-request`, `v2-details`, `v2-error`, `v2-no-pending`, `v2-proof-ok`,
+`v2-status`, `v1-pay-request`, `v1-details`, `v1-error`, `v1-no-pending`, `lud06-pay-request`, `lud06-error`,
+`lud06-invoice`) has:
+
+| Field | Meaning |
+| --- | --- |
+| `section` | The section of the draft that defines the shape. |
+| `required` | Path to constraint, as in a step (below). |
+| `forbidden` | Paths that must be absent. |
+| `extends` | Another kind whose rules apply as well (`v2-no-pending` extends `v2-error`). |
+| `requiredOneOf` | A list of path lists: the body must contain every path of at least one of the lists (`v1-details`: `uri` or `pr`). |
+| `exactFields` | The body must have exactly these top-level fields and no other (`lud06-error`: `status` and `reason`). |
+
+### Fixtures
+
+Each entry of `fixtures` has a `description` and `provides`, the variables the test environment supplies for it
+(for example `payUrl`, `evmMethod`, `v1Method`). A case that names a fixture in `needs` is skipped when the
+environment does not offer it. The fixtures are:
+
+| Fixture | Short meaning |
+| --- | --- |
+| `pending-payment` | A pay URL with a pending payment priced in a fiat currency, offering Lightning. |
+| `pending-payment-btc-price` | A pay URL with a pending payment priced in BTC. |
+| `no-pending-payment` | A known pay URL with nothing pending. |
+| `unknown-link` | URLs of the provider's host that name no link or payment. |
+| `evm-token`, `evm-native` | An ERC-20 token, or the native coin, offered on an EVM method. |
+| `utxo-method` | Bitcoin or Firo offered on chain. |
+| `spark`, `binancepay` | Spark BTC, or BinancePay USDT, offered. |
+| `payer-data-refund` | The pay request lists `refund` for the chosen method. |
+| `unavailable-method`, `unoffered-method` | A method listed with `available` false; a registered method that is not listed. |
+| `immediate-amounts` | The BTC-priced pay request carries an immediate Lightning amount. |
+| `status-url` | The provider offers `statusUrl`. |
+| `onchain-v1` | An on-chain asset the parallel provider lists with an amount in v1 and offers in v2. |
+| `v1-only-provider` | The provider under test is a v1-only provider. |
+| `provider-fixture` | Test hooks of the provider (below). |
+| `testnet-payment` | A funded test wallet on test networks; never real money. | The fixtures `immediate-amounts` (7.3 MAY), `status-url` (12, RECOMMENDED) and
+`onchain-v1` (an asset a parallel provider lists with an amount in v1, 16.2) exist because the draft allows a
+provider to lack them; a provider without them skips those cases and still conforms.
 
 ## A case
 
@@ -40,73 +84,127 @@ holds no secret and never requires real money.
 
 ## A step
 
-A step is one of:
+Every step has a `name`. A step is one of:
 
-- **request step**: `name`, `request`, `expect`, optionally `repeat` or `retryOn503`;
-- **action step**: `name`, `action` (a key of `actions`), `args`;
-- **assert step**: `name`, `assert` (a list of relations, below), evaluated on captured values only;
-- **derive step**: `name`, `derive` with `var`, `fn` and `from`: computes a variable (for example `v1ProofUrl`, the v1
-  proof URL from the v1 callback, `/cb` replaced by `/tx`).
+- **request step**: `request` and `expect`, optionally `expectIf`, `repeat` and `retryOn503`;
+- **action step**: `action` (a key of `actions`) and `args`;
+- **assert step**: `assert`, a list of relations (below) evaluated on captured values only;
+- **derive step**: `derive` with `var` (the variable to set), `fn` (a function, below) and `from` (an operand).
 
-`request`:
+Step-level fields of a request step:
+
+| Field | Meaning |
+| --- | --- |
+| `request` | The HTTP request, below. |
+| `expect` | What the answer must meet, below. |
+| `expectIf` | For a step whose `expect.status` allows several values: a list of entries, each with `status` and `body` (as in `expect.body`); the entry whose `status` equals the answer's status applies in addition to `expect`. It stands at step level, next to `expect`. |
+| `repeat` | `{"max": n, "intervalMs": t}`: send the request up to `max` times, `intervalMs` (default 0) apart, until `expect` (and `expectIf`) holds; fail if it never holds. `{$iteration}` is the number of the current repetition (1, 2, ...). |
+| `retryOn503` | `{"untilMs": t}`: while the answer is HTTP 503 (`PROOF_PENDING` or another), repeat the same request after `retryAfter` (default 1 s), for at most `untilMs` ms from the first submission; then judge the last answer. |
+
+### `request`
 
 | Field | Meaning |
 | --- | --- |
 | `method` | HTTP method, always `GET` in this draft. |
 | `url` | URL template; `{name}` is replaced by a fixture variable or a captured value (`{payUrl}`, `{callback}`, `{proofUrl}`, `{statusUrl}`, `{quote}`, ...). |
-| `query` | Query parameters, appended with `?` or `&`. A value that is a JSON object is JSON-encoded and then URL-encoded (`payerdata`). |
+| `query` | Query parameters, appended with `?` or `&`. A value that is a JSON object is JSON-encoded and then URL-encoded (`payerdata`; its keys are payer data kinds of section 10, data rather than schema). |
 | `rawQuery` | A literal query string, for requests a map cannot express (a repeated parameter). |
 
-`{$iteration}` is the number of the current repetition of a step with `repeat`.
-
-`expect`:
+### `expect`
 
 | Field | Meaning |
 | --- | --- |
-| `status` | The HTTP status: a number, `{"oneOf": [...]}` or `{"range": [low, high]}`. |
-| `body.kind` | A key of `bodyKinds`: all its `required` and `forbidden` rules apply (and those of the kind it `extends`). |
-| `body.required` | Path to constraint (below). The field must be present and meet the constraint, unless the constraint has `"optional": true` (then it applies only when present). |
-| `body.forbidden` | Paths that must be absent. |
-| `body.errorCode` | The v2 error code; implies the `v2-error` kind with `code` equal to it and `statusCode` equal to the HTTP status. |
-| `body.equals` | Relations (below) between this answer, earlier steps and captured values. |
-| `timing.maxServerMs` | Bound measured at the provider's own server (section 14). A runner that cannot measure server time (no `Server-Timing` header, not run next to the server) reports the client time and marks the check as not measured. |
-| `timing.maxMs`, `timing.minMs` | Bounds of the round trip measured by the runner. |
-| `timing.shouldMaxMs` | A SHOULD bound, reported as a warning. |
-| `timing.strength` | `SHOULD` when the timing of an otherwise MUST step is only RECOMMENDED. |
-| `capture` | Variable name to path; special paths: `$status`, `$receivedAt` (the time the runner received the answer). |
-| `expectIf` | For a step whose `status` allows several values: one `{status, body}` expectation per status. |
+| `status` | The HTTP status: a number, `{"oneOf": [...]}` or `{"range": [low, high]}` (`range`: both bounds inclusive). |
+| `body` | Body rules: `kind`, `required`, `forbidden`, `errorCode`, `equals`. |
+| `kind` | (in `body`) A key of `bodyKinds`: all its rules apply. |
+| `required` | (in `body`) Path to constraint (below). The field must be present and meet the constraint, unless the constraint has `"optional": true`. |
+| `forbidden` | (in `body`) Paths that must be absent. |
+| `errorCode` | (in `body`) The v2 error code; implies the `v2-error` kind with `code` equal to it and `statusCode` equal to the HTTP status. |
+| `equals` | (in `body`) Relations (below) between this answer, earlier steps and captured values. |
+| `timing` | Bounds: `maxServerMs`, `maxMs`, `minMs`, `shouldMaxMs`, `strength`. |
+| `maxServerMs` | (in `timing`) Bound measured at the provider's own server (section 14). A runner that cannot measure server time (no `Server-Timing` header, not run next to the server) reports the client time and marks the check as not measured. |
+| `maxMs`, `minMs` | (in `timing`) Bounds of the round trip measured by the runner. |
+| `shouldMaxMs` | (in `timing`) A SHOULD bound, reported as a warning. |
+| `strength` | (in `timing`) `SHOULD` when the timing of an otherwise MUST step is only RECOMMENDED. |
+| `capture` | Variable name to path of the answer; special paths: `$status` (the HTTP status) and `$receivedAt` (the time the runner received the answer). |
 
-`repeat` `{"max": n}` sends the request up to n times until `expect` holds. `retryOn503` `{"untilMs": t}` repeats
-the same request after `retryAfter` while the answer is `PROOF_PENDING` or another 503, for at most t ms.
-
-### Paths
+## Paths
 
 Dot paths into the JSON body: `quote.id`; `methods[*].method` (every element); `methods[method=Lightning]` (the
 elements whose field equals the value); `methods[method!=Lightning&method!=Spark]` (the elements matching every
 condition). A required path with `[*]` must hold for every element; a forbidden path must match nothing.
 
-### Constraints
+## Constraints
 
-`type` (`string`, `number`, `integer`, `boolean`, `array`, `object`, `null`, a list of these, `amount` = a v2 amount
-of section 1, `timestamp` = ISO 8601 UTC with milliseconds and `Z`, `https-url`), `equals` (a literal, or `$status`,
-`$reasonPhrase`), `equalsPath` (equal to another field of the same body), `oneOf`, `pattern` (regular expression after
-variable substitution), `contains`, `subsetOf`, `minItems`, `maxItems`, `sameOrigin` (same scheme, host and port as the
-URL in the variable), `notBefore` (`{"var", "offsetMs"}`, for timestamps), `optional`.
+| Constraint | Meaning |
+| --- | --- |
+| `type` | One of `string`, `number`, `integer`, `boolean`, `array`, `object`, `null`, `amount` (a v2 amount of section 1), `timestamp` (ISO 8601 UTC with milliseconds and `Z`), `https-url`; or a list of these. |
+| `equals` | Equal to a literal, or to `$status` (the HTTP status of the answer) or `$reasonPhrase` (its HTTP reason phrase). |
+| `equalsPath` | Equal to another field of the same body. |
+| `oneOf` | One of the listed values. |
+| `pattern` | Matches the regular expression, after variable substitution. |
+| `contains` | An array that contains the value. |
+| `subsetOf` | An array whose elements are all in the list. |
+| `minItems`, `maxItems` | Array length bounds. |
+| `sameOrigin` | A URL with the same scheme, host and port as the URL in the variable. |
+| `notBefore` | A timestamp not earlier than `var` plus `offsetMs`; `var` is a captured variable or `$receivedAt`, the time the runner received the current answer. |
+| `optional` | The constraint applies only when the field is present. |
 
-### Relations
+## Relations
 
-`{"left": operand, "right": operand, "compare": c}` with `c` one of `exact`, `numeric` (decimal comparison, section
-1), `set` (same elements, order ignored), `notEqual`, `after`, `notAfter` (timestamps). An operand is
-`{"path": ..., "step": ...}` (a path of the current answer, or of an earlier step), `{"var": ...}` or
-`{"value": ...}`, optionally with `fn`:
+A relation is an object with `left` and `right` (two operands) and `compare`, optionally with `strength` `SHOULD`
+(a failed relation is then a warning, not a failure). `compare` is one of `exact`, `numeric` (decimal comparison,
+section 1), `set` (same elements, order ignored), `notEqual`, `after`, `notAfter` (timestamps).
+
+An operand has one of `path` (a path of the current answer, or with `step` of the earlier step of that name), `var`
+(a captured variable) or `value` (a literal), optionally with `fn` and its `args` (`decimals` for `uriAmount`):
 
 | `fn` | Result |
 | --- | --- |
-| `uriAmount` | The amount of a payment URI at the place and in the unit the table "Amount in the URI" of 11.2 names; `args.decimals` converts EIP-681 `uint256` or `value` into units of the asset. |
-| `bolt11Amount`, `bolt11AmountMsat` | The amount of a BOLT11 invoice in BTC or millisatoshi. |
-| `bolt11DescriptionHash`, `bolt11Expiry` | The `description_hash` (hex) and the expiry time of a BOLT11 invoice. |
-| `sha256` | SHA-256 (hex) of the UTF-8 bytes of a string. |
+| `uriAmount` | The amount of a payment URI at the place and in the unit the table "Amount in the URI" of 11.2 names, in units of the asset. For EIP-681, `args.decimals` converts `uint256` (smallest token unit) or `value` (wei, decimals 18) into units of the asset. EIP-681 allows a number with an exponent (`value=2.014e18`, also `2014e15`): the runner reads mantissa and exponent as an exact decimal (`2.014e18` = 2014000000000000000), requires the result to be a whole number of smallest units, and then divides by 10 to the power of `args.decimals`. |
+| `bolt11Amount`, `bolt11AmountMsat` | The amount of a BOLT11 invoice in BTC or in millisatoshi. |
+| `bolt11DescriptionHash` | The `description_hash` of a BOLT11 invoice, lower-case hex. |
+| `bolt11Expiry` | The expiry time of a BOLT11 invoice (timestamp plus expiry), as a timestamp. |
+| `sha256` | SHA-256 (lower-case hex) of the UTF-8 bytes of a string. |
 | `btcToMsat` | A BTC amount in millisatoshi. |
+| `v1ProofUrl` | The v1 proof URL derived from a v1 callback URL as the README defines (`/cb` replaced by `/tx`); used by derive steps. |
+
+## Variables
+
+`{name}` in a URL, a query value or an argument is replaced by a fixture variable or a value captured earlier.
+`$status`, `$reasonPhrase`, `$receivedAt` and `$iteration` are set by the runner as described above.
+
+## Actions
+
+The entries of `actions` describe each action; their arguments (`args`) are:
+
+| Action | Arguments |
+| --- | --- |
+| `wait` | `ms`. |
+| `waitUntil` | `var` (a captured timestamp), `offsetMs`. |
+| `fixture` | `hook` (below), the hook's own arguments, and optionally `capture` (the variable for the value the hook returns). |
+| `payInvoice` | `pr`. |
+| `signTransaction` | `uri`, optionally `amountDelta` (smallest units added to the amount, for a wrong payment); captures `hex` and `txHash`. |
+| `broadcast` | `hex`; captures `txHash`. |
+| `payUri` | `uri`, optionally `via` (`erc4337-bundler`: pay as an ERC-4337 user operation through a bundler; also captures `userOpHash` and `bundleTxHash`) and `capture` (the variable for the proof value instead of `proofValue`). |
+| `assertNotBroadcast` | `txHash`, `ms`, optionally `ifFirstStatus` (`{step, status}`: check only when the first submission of that step got that status). |
+| `assertRefund` | `proofValue`. |
+
+### Provider hooks (`fixture` action, fixture `provider-fixture`)
+
+| `hook` | Effect and arguments |
+| --- | --- |
+| `third-party-stall` | The swap or price source of `method` and `asset` answers no request within 15 s. |
+| `payer-data-mandatory` | The link lists the kind `payerDataKind` with `mandatory` true. |
+| `cancel-payment` | The register cancels the pending payment. |
+| `end-payment-in` | The pending payment ends in `ms` milliseconds. |
+| `callback-limit` | Lowers the callback limit per payment to `perPayment`. |
+| `maintenance` | The provider serves no callback for now. |
+| `internal-fault` | The next callback fails unexpectedly. |
+| `create-payment` | The register creates a new pending payment at the same pay URL. |
+| `spark-transfer` | Sends a Spark regtest transfer to the address of the details, the amount changed by `amountDelta` satoshi; returns the transfer ID. |
+| `callback-other-origin` | The callback URL gets another host than the pay URL. |
+| `payment-without-lightning` | The pending payment offers no Lightning. |
 
 ## Running the set
 
@@ -125,4 +223,5 @@ names this set as the reference test.
 
 Before a change of the set is merged, check that the JSON parses, that every `id` is unique, that every `section`
 exists in the draft, that every `errorCode` exists in 13.2 with the same HTTP status, that every case has at least one
-profile, and that every case of the table in 16.6 is named in `covers` of at least one case.
+profile, that every case of the table in 16.6 is named in `covers` of at least one case, and that every field name,
+function, comparison, action, hook and type the JSON uses is described in this file.

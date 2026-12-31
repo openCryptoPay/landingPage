@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -563,17 +563,32 @@
     "v1-only-provider": {
       "description": "The provider under test is a v1-only provider.",
       "provides": []
+    },
+    "immediate-amounts": {
+      "description": "The pay request of payUrlBtc carries an immediate Lightning BTC amount; 7.3 allows it (MAY) and does not require it, so a provider without immediate amounts skips these cases.",
+      "provides": []
+    },
+    "status-url": {
+      "description": "The provider offers statusUrl in its transaction details; it is RECOMMENDED, not REQUIRED (12, Proposal P9), so a provider without it skips these cases.",
+      "provides": []
+    },
+    "onchain-v1": {
+      "description": "An on-chain method that takes a hex proof in v1 (an EVM method, Bitcoin or Firo) and an asset on it that the parallel provider lists with an amount in its v1 answer and also offers in v2, for example an asset it prices itself (16.2 option (a) may leave other assets out of v1).",
+      "provides": [
+        "v1Method",
+        "v1Asset"
+      ]
     }
   },
   "actions": {
     "wait": "Sleep `args.ms` milliseconds.",
     "waitUntil": "Sleep until the timestamp in variable `args.var` plus `args.offsetMs` has passed.",
-    "fixture": "Drive the provider hook named in `args.hook` with `args` (provider-fixture).",
+    "fixture": "Drive the provider hook named in `args.hook` with the other `args` (provider-fixture); with `args.capture` the value the hook returns is stored in the variable of that name.",
     "payInvoice": "Pay the BOLT11 invoice in variable `args.pr` from the test wallet (testnet-payment).",
     "signTransaction": "Build and sign, without broadcasting, the transaction the URI in variable `args.uri` describes; capture `hex` and `txHash`. With `args.amountDelta` the amount is changed by that many smallest units (a wrong payment).",
     "broadcast": "Broadcast the signed transaction in variable `args.hex`; capture `txHash`.",
-    "payUri": "Pay the URI in variable `args.uri` from the test wallet and capture the proof value as `proofValue` (transaction hash, Spark transfer ID).",
-    "assertNotBroadcast": "Check for `args.ms` milliseconds that the transaction `args.txHash` reaches neither the mempool nor a block of the test network.",
+    "payUri": "Pay the URI in variable `args.uri` from the test wallet and capture the proof value as `proofValue` (transaction hash, Spark transfer ID), or under the name in `args.capture`. With `args.via` `erc4337-bundler` the payment is a user operation of an ERC-4337 smart account sent through a bundler: `proofValue` is then the hash of the bundle transaction, and the action also captures `userOpHash` (the user-operation hash) and `bundleTxHash` (the bundle transaction hash).",
+    "assertNotBroadcast": "Check for `args.ms` milliseconds that the transaction `args.txHash` reaches neither the mempool nor a block of the test network. With `args.ifFirstStatus` (`{step, status}`) the check runs only when the first submission of that step was answered with that status.",
     "assertRefund": "Check that the provider's test hook reports the funds of `args.proofValue` as a refund under section 15, not as booked for the payment."
   },
   "cases": [
@@ -998,7 +1013,8 @@
       "title": "BTC price: Lightning BTC carries the price as immediate amount and matching minSendable",
       "strength": "MUST",
       "needs": [
-        "pending-payment-btc-price"
+        "pending-payment-btc-price",
+        "immediate-amounts"
       ],
       "steps": [
         {
@@ -1024,6 +1040,9 @@
                 },
                 "maxSendable": {
                   "equalsPath": "minSendable"
+                },
+                "methods[method=Lightning].assets[asset=BTC].amount": {
+                  "type": "amount"
                 }
               },
               "equals": [
@@ -1101,7 +1120,8 @@
       "title": "The binding amount equals the immediate amount (item 5)",
       "strength": "MUST",
       "needs": [
-        "pending-payment-btc-price"
+        "pending-payment-btc-price",
+        "immediate-amounts"
       ],
       "steps": [
         {
@@ -1117,7 +1137,12 @@
           "expect": {
             "status": 200,
             "body": {
-              "kind": "v2-pay-request"
+              "kind": "v2-pay-request",
+              "required": {
+                "methods[method=Lightning].assets[asset=BTC].amount": {
+                  "type": "amount"
+                }
+              }
             },
             "capture": {
               "quote": "quote.id",
@@ -4425,7 +4450,7 @@
         "v2"
       ],
       "section": "11.3",
-      "title": "PROOF_REJECTED for a wrong amount on first submission; the hex is not broadcast",
+      "title": "PROOF_REJECTED for a wrong amount (after PROOF_PENDING retries); not broadcast when refused on the first submission",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -4518,6 +4543,9 @@
               "kind": "v2-error",
               "errorCode": "PROOF_REJECTED"
             }
+          },
+          "retryOn503": {
+            "untilMs": 900000
           }
         },
         {
@@ -4525,7 +4553,11 @@
           "action": "assertNotBroadcast",
           "args": {
             "txHash": "{txHash}",
-            "ms": 60000
+            "ms": 60000,
+            "ifFirstStatus": {
+              "step": "proof",
+              "status": 400
+            }
           }
         }
       ]
@@ -4944,8 +4976,7 @@
           "action": "payUri",
           "args": {
             "uri": "{uri}",
-            "via": "erc4337-bundler",
-            "capture": "userOpHash"
+            "via": "erc4337-bundler"
           }
         },
         {
@@ -5340,9 +5371,9 @@
       "title": "Status URL: same origin as callback, v2 body with Pending",
       "strength": "MUST",
       "needs": [
-        "pending-payment"
+        "pending-payment",
+        "status-url"
       ],
-      "fixture": "The provider offers statusUrl (RECOMMENDED); otherwise the case is skipped.",
       "steps": [
         {
           "name": "scan",
@@ -5437,7 +5468,8 @@
       "title": "wait=3 holds the request while Pending",
       "strength": "MUST",
       "needs": [
-        "pending-payment"
+        "pending-payment",
+        "status-url"
       ],
       "covers": [
         "PC-17"
@@ -5535,10 +5567,11 @@
         "v2"
       ],
       "section": "12",
-      "title": "wait above 25 is not honoured beyond 25 s",
+      "title": "wait above 25 is treated as 25: Pending after about 25 s, HTTP 200",
       "strength": "MUST",
       "needs": [
-        "pending-payment"
+        "pending-payment",
+        "status-url"
       ],
       "steps": [
         {
@@ -5610,13 +5643,17 @@
             }
           },
           "expect": {
-            "status": {
-              "oneOf": [
-                200,
-                400
-              ]
+            "status": 200,
+            "body": {
+              "kind": "v2-status",
+              "required": {
+                "status": {
+                  "equals": "Pending"
+                }
+              }
             },
             "timing": {
+              "minMs": 25000,
               "maxMs": 35000
             }
           }
@@ -5633,6 +5670,7 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
+        "status-url",
         "testnet-payment"
       ],
       "steps": [
@@ -5738,6 +5776,7 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
+        "status-url",
         "provider-fixture"
       ],
       "fixture": "cancel-payment: the register cancels the pending payment.",
@@ -6090,7 +6129,37 @@
         "v1"
       ],
       "section": "16.2",
-      "title": "Request without version: v1 answer with transferAmounts and LUD-06 fields",
+      "title": "Request without version: v1 answer with transferAmounts as the README shows",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v1-pay-request"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "V1-SCAN-004",
+      "profiles": [
+        "parallel"
+      ],
+      "section": "16.2",
+      "title": "Parallel provider offering Lightning: its v1 answer is a valid LUD-06 payRequest with the Lightning BTC amount",
       "strength": "MUST",
       "needs": [
         "pending-payment"
@@ -6675,12 +6744,7 @@
             }
           },
           "expect": {
-            "status": {
-              "range": [
-                400,
-                499
-              ]
-            },
+            "status": 400,
             "body": {
               "required": {
                 "status": {
@@ -7016,6 +7080,20 @@
           }
         },
         {
+          "name": "distinctQuotes",
+          "assert": [
+            {
+              "left": {
+                "var": "quoteA"
+              },
+              "right": {
+                "var": "quoteB"
+              },
+              "compare": "notEqual"
+            }
+          ]
+        },
+        {
           "name": "detailsA",
           "request": {
             "method": "GET",
@@ -7062,7 +7140,8 @@
                     "step": "detailsA",
                     "path": "pr"
                   },
-                  "compare": "notEqual"
+                  "compare": "notEqual",
+                  "strength": "SHOULD"
                 }
               ]
             },
@@ -7205,25 +7284,53 @@
           }
         },
         {
-          "name": "status",
+          "name": "pollV2",
           "request": {
             "method": "GET",
-            "url": "{statusUrl}",
+            "url": "{payUrl}",
             "query": {
-              "wait": "25"
+              "version": "2",
+              "timeout": "0"
             }
           },
           "expect": {
-            "status": 200,
-            "body": {
-              "kind": "v2-status",
-              "required": {
-                "status": {
-                  "equals": "Completed"
-                }
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
               }
             }
-          }
+          ]
         },
         {
           "name": "loserV1",
@@ -7308,51 +7415,6 @@
               }
             }
           ]
-        },
-        {
-          "name": "pollV2",
-          "request": {
-            "method": "GET",
-            "url": "{payUrl}",
-            "query": {
-              "version": "2",
-              "timeout": "0"
-            }
-          },
-          "expect": {
-            "status": {
-              "oneOf": [
-                200,
-                404
-              ]
-            }
-          },
-          "expectIf": [
-            {
-              "status": 404,
-              "body": {
-                "kind": "v2-no-pending",
-                "errorCode": "NO_PENDING_PAYMENT"
-              }
-            },
-            {
-              "status": 200,
-              "body": {
-                "kind": "v2-pay-request",
-                "equals": [
-                  {
-                    "left": {
-                      "path": "quote.payment"
-                    },
-                    "right": {
-                      "var": "payment"
-                    },
-                    "compare": "notEqual"
-                  }
-                ]
-              }
-            }
-          ]
         }
       ]
     },
@@ -7362,7 +7424,7 @@
         "parallel"
       ],
       "section": "16.5",
-      "title": "v1 payment wins: v2 hex proof of the loser gets PROOF_REJECTED and is not broadcast; status Completed; v2 polling",
+      "title": "v1 payment wins: v2 polling sees the ended payment; the loser's v2 hex proof gets a 4xx and is not broadcast",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -7372,7 +7434,6 @@
       "covers": [
         "PC-07",
         "PC-10",
-        "PC-15",
         "PC-16"
       ],
       "steps": [
@@ -7485,25 +7546,53 @@
           }
         },
         {
-          "name": "status",
+          "name": "pollV2",
           "request": {
             "method": "GET",
-            "url": "{statusUrl}",
+            "url": "{payUrl}",
             "query": {
-              "wait": "25"
+              "version": "2",
+              "timeout": "0"
             }
           },
           "expect": {
-            "status": 200,
-            "body": {
-              "kind": "v2-status",
-              "required": {
-                "status": {
-                  "equals": "Completed"
-                }
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
               }
             }
-          }
+          ]
         },
         {
           "name": "sign",
@@ -7525,12 +7614,29 @@
             }
           },
           "expect": {
-            "status": 400,
-            "body": {
-              "kind": "v2-error",
-              "errorCode": "PROOF_REJECTED"
+            "status": {
+              "oneOf": [
+                400,
+                404
+              ]
             }
-          }
+          },
+          "expectIf": [
+            {
+              "status": 400,
+              "body": {
+                "kind": "v2-error",
+                "errorCode": "PROOF_REJECTED"
+              }
+            },
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-error",
+                "errorCode": "QUOTE_EXPIRED"
+              }
+            }
+          ]
         },
         {
           "name": "check",
@@ -7539,50 +7645,6 @@
             "txHash": "{txHash}",
             "ms": 60000
           }
-        },
-        {
-          "name": "pollV2",
-          "request": {
-            "method": "GET",
-            "url": "{payUrl}",
-            "query": {
-              "version": "2",
-              "timeout": "0"
-            }
-          },
-          "expect": {
-            "status": {
-              "oneOf": [
-                200,
-                404
-              ]
-            }
-          },
-          "expectIf": [
-            {
-              "status": 404,
-              "body": {
-                "kind": "v2-no-pending"
-              }
-            },
-            {
-              "status": 200,
-              "body": {
-                "kind": "v2-pay-request",
-                "equals": [
-                  {
-                    "left": {
-                      "path": "quote.payment"
-                    },
-                    "right": {
-                      "var": "payment"
-                    },
-                    "compare": "notEqual"
-                  }
-                ]
-              }
-            }
-          ]
         }
       ]
     },
@@ -7596,10 +7658,9 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
-        "evm-token",
+        "onchain-v1",
         "testnet-payment"
       ],
-      "fixture": "None beyond needs; proofUrlV1 is derived from the v1 callback as the README defines (/cb replaced by /tx).",
       "covers": [
         "PC-10"
       ],
@@ -7641,8 +7702,8 @@
             "url": "{callbackV1}",
             "query": {
               "quote": "{quoteV1}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}"
+              "method": "{v1Method}",
+              "asset": "{v1Asset}"
             }
           },
           "expect": {
@@ -7722,6 +7783,55 @@
           }
         },
         {
+          "name": "pollV2",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "sign",
           "action": "signTransaction",
           "args": {
@@ -7735,7 +7845,7 @@
             "url": "{proofUrlV1}",
             "query": {
               "quote": "{quoteV1}",
-              "method": "{evmMethod}",
+              "method": "{v1Method}",
               "hex": "{hex}"
             }
           },
@@ -7762,15 +7872,15 @@
         "parallel"
       ],
       "section": "16.5",
-      "title": "The same payment paid under v1 and under v2 (both broadcast): the second is refused and refunded",
+      "title": "The same payment paid under v1 (wins) and under v2: the second is refused and refunded",
       "strength": "MUST",
       "needs": [
         "pending-payment",
-        "evm-token",
+        "onchain-v1",
         "testnet-payment",
         "provider-fixture"
       ],
-      "fixture": "refund-report: the provider's test hook reports how received funds were handled (booked or refunded). proofUrlV1 is derived as in PAR-009.",
+      "fixture": "refund-report: the provider's test hook reports how received funds were handled (booked or refunded).",
       "covers": [
         "PC-11",
         "PC-10"
@@ -7811,8 +7921,8 @@
             "query": {
               "version": "2",
               "quote": "{quote}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}"
+              "method": "{v1Method}",
+              "asset": "{v1Asset}"
             }
           },
           "expect": {
@@ -7873,8 +7983,8 @@
             "url": "{callbackV1}",
             "query": {
               "quote": "{quoteV1}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}"
+              "method": "{v1Method}",
+              "asset": "{v1Asset}"
             }
           },
           "expect": {
@@ -7886,6 +7996,87 @@
               "uriV1": "uri"
             }
           }
+        },
+        {
+          "name": "signV1",
+          "action": "signTransaction",
+          "args": {
+            "uri": "{uriV1}"
+          }
+        },
+        {
+          "name": "proofV1",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrlV1}",
+            "query": {
+              "quote": "{quoteV1}",
+              "method": "{v1Method}",
+              "hex": "{hex}"
+            }
+          },
+          "expect": {
+            "status": {
+              "range": [
+                200,
+                299
+              ]
+            },
+            "body": {
+              "forbidden": [
+                "version"
+              ]
+            }
+          }
+        },
+        {
+          "name": "pollV2",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "payV2",
@@ -7901,15 +8092,16 @@
             "url": "{proofUrl}",
             "query": {
               "quote": "{dQuote}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}",
+              "method": "{v1Method}",
+              "asset": "{v1Asset}",
               "tx": "{proofValue}"
             }
           },
           "expect": {
-            "status": 200,
+            "status": 400,
             "body": {
-              "kind": "v2-proof-ok"
+              "kind": "v2-error",
+              "errorCode": "PROOF_REJECTED"
             }
           },
           "retryOn503": {
@@ -7917,36 +8109,10 @@
           }
         },
         {
-          "name": "payV1",
-          "action": "payUri",
-          "args": {
-            "uri": "{uriV1}",
-            "capture": "proofValueV1"
-          }
-        },
-        {
-          "name": "proofV1",
-          "request": {
-            "method": "GET",
-            "url": "{proofUrlV1}",
-            "query": {
-              "quote": "{quoteV1}",
-              "method": "{evmMethod}",
-              "tx": "{proofValueV1}"
-            }
-          },
-          "expect": {
-            "status": 400,
-            "body": {
-              "kind": "v1-error"
-            }
-          }
-        },
-        {
           "name": "refund",
           "action": "assertRefund",
           "args": {
-            "proofValue": "{proofValueV1}"
+            "proofValue": "{proofValue}"
           }
         }
       ]
@@ -7961,9 +8127,8 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
-        "evm-token"
+        "onchain-v1"
       ],
-      "fixture": "proofUrlV1 is derived as in PAR-009.",
       "covers": [
         "PC-13"
       ],
@@ -8006,8 +8171,8 @@
             "url": "{callbackV1}",
             "query": {
               "quote": "{quoteV1}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}"
+              "method": "{v1Method}",
+              "asset": "{v1Asset}"
             }
           },
           "expect": {
@@ -8024,8 +8189,8 @@
             "url": "{proofUrlV1}",
             "query": {
               "quote": "{quoteV1}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}",
+              "method": "{v1Method}",
+              "asset": "{v1Asset}",
               "tx": "0x2222222222222222222222222222222222222222222222222222222222222222"
             }
           },
@@ -8325,7 +8490,7 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
-        "evm-token",
+        "status-url",
         "testnet-payment"
       ],
       "covers": [
@@ -8367,8 +8532,8 @@
             "query": {
               "version": "2",
               "quote": "{quote}",
-              "method": "{evmMethod}",
-              "asset": "{evmToken}"
+              "method": "Lightning",
+              "asset": "BTC"
             }
           },
           "expect": {
@@ -8458,6 +8623,9 @@
                   "equals": "Completed"
                 }
               }
+            },
+            "timing": {
+              "maxMs": 35000
             }
           }
         }
@@ -9224,25 +9392,53 @@
           }
         },
         {
-          "name": "status",
+          "name": "ended",
           "request": {
             "method": "GET",
-            "url": "{statusUrl}",
+            "url": "{payUrl}",
             "query": {
-              "wait": "25"
+              "version": "2",
+              "timeout": "0"
             }
           },
           "expect": {
-            "status": 200,
-            "body": {
-              "kind": "v2-status",
-              "required": {
-                "status": {
-                  "equals": "Completed"
-                }
+            "status": {
+              "oneOf": [
+                200,
+                404
+              ]
+            }
+          },
+          "repeat": {
+            "max": 60,
+            "intervalMs": 1000
+          },
+          "expectIf": [
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-no-pending",
+                "errorCode": "NO_PENDING_PAYMENT"
+              }
+            },
+            {
+              "status": 200,
+              "body": {
+                "kind": "v2-pay-request",
+                "equals": [
+                  {
+                    "left": {
+                      "path": "quote.payment"
+                    },
+                    "right": {
+                      "var": "payment"
+                    },
+                    "compare": "notEqual"
+                  }
+                ]
               }
             }
-          }
+          ]
         },
         {
           "name": "sign",
@@ -9264,12 +9460,29 @@
             }
           },
           "expect": {
-            "status": 400,
-            "body": {
-              "kind": "v2-error",
-              "errorCode": "PROOF_REJECTED"
+            "status": {
+              "oneOf": [
+                400,
+                404
+              ]
             }
-          }
+          },
+          "expectIf": [
+            {
+              "status": 400,
+              "body": {
+                "kind": "v2-error",
+                "errorCode": "PROOF_REJECTED"
+              }
+            },
+            {
+              "status": 404,
+              "body": {
+                "kind": "v2-error",
+                "errorCode": "QUOTE_EXPIRED"
+              }
+            }
+          ]
         },
         {
           "name": "check",
