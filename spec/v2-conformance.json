@@ -1,5 +1,5 @@
 {
-  "version": "0.6.1",
+  "version": "0.6.2",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -8198,7 +8198,7 @@
               "status": 404,
               "when": {
                 "left": {
-                  "var": "$sentAt"
+                  "var": "$receivedAt"
                 },
                 "right": {
                   "var": "quoteLoserExpiration"

@@ -699,8 +699,9 @@ under them can be told apart and the second one refunded under [15](#15-refunds-
 `proof.url` and `statusUrl` MUST have the same scheme, host and port as `callback`. In details answered on the
 simplified flow they MUST also have the same scheme, host and port as the requested URL of that request, because
 the wallet there has no `callback` to compare with. A provider whose `callback` has another scheme, host or port than
-the requested URL therefore cannot offer the simplified flow on that URL: it MUST answer a pay request with `method`
-and `asset` with the plain v2 pay request, as if `method`, `asset` and `payerdata` were absent, and the wallet continues
+the requested URL therefore cannot offer the simplified flow on that URL: it first checks the parameters of a
+simplified-flow request (`version=2` with `method` or `asset`) as section 9 says, and MUST answer a request that
+passes that check with the plain v2 pay request, as if `method`, `asset` and `payerdata` were absent, and the wallet continues
 with the regular flow and the payer's choice ([9](#9-simplified-flow)). That plain v2 pay request is a v2 pay request
 in every respect: the [100 ms rule](#14-timing-rules) and the rule against third-party calls bind it, with only the
 wait of `timeout` not counted. The requested URL is defined in [4](#4-terms); for path B it is the tweaked URL, not
@@ -829,8 +830,9 @@ instead of creating a new scan quote and new details. This extends 8.2 item 4 to
 comparison of `payerdata` and the same exception after `PROOF_REJECTED`.
 
 A provider whose `callback` has another scheme, host or port than the requested URL cannot meet the origin rule of
-8.3 on this path. It answers such a request with the plain v2 pay request, as if `method`, `asset` and `payerdata` were
-absent; the wallet then continues with the regular flow for the payer's choice. The wallet tells the two v2 answers
+8.3 on this path. It still checks the parameters first, as above; a missing, repeated or malformed `method`, `asset`
+or `payerdata` gets `INVALID_REQUEST` with `field` there too. It answers a request that passes this check with the
+plain v2 pay request, as if `method`, `asset` and `payerdata` were absent; the wallet then continues with the regular flow for the payer's choice. The wallet tells the two v2 answers
 apart by their fields: a v2 pay request has `tag` and `methods`; v2 transaction details have `amount` and `proof`
 and no `methods`.
 
@@ -997,7 +999,8 @@ the first result that applies:
    `method` or `asset` (in this order).
 7. The proof kind: none or more than one of `hex`, `tx`, `sender` and `userOp` (`INVALID_REQUEST`, `field` `proof`),
    or one that `proof.accepts` does not list (`INVALID_REQUEST`, `field` naming that kind).
-8. A first `hex` submission while another payment for the pending payment has been seen and is not yet booked:
+8. A first `hex` submission while another payment for the pending payment has been seen and is not yet decided
+   (neither booked nor refused):
    `PROOF_REJECTED`. The provider MUST NOT broadcast that transaction; nothing was paid.
 9. The provider cannot see the reported transaction, user operation, transfer or approval yet, or cannot decide on
    it yet: `PROOF_PENDING`, on every method (as [11.4](#114-spark-retries) states for Spark), also when the pending
@@ -1469,8 +1472,8 @@ made as `uri` or `pr` describes and sent before `expiryDate` (for `hex`: receive
 other funds (also funds paid by another wallet or under the other version, [16.5](#165-parallel-operation)); in that
 case the provider answers its proof with `PROOF_PENDING` while it cannot see the payment yet and then with
 `PROOF_REJECTED`, and the refund rules apply. A first `hex` submission while another payment for the pending
-payment has been seen and is not yet booked is also refused with `PROOF_REJECTED` and not broadcast, so nothing is
-paid (11.3 item 8). Its proof, and every repeat of it, is answered within the proof window
+payment has been seen and is not yet decided (neither booked nor refused) is also refused with `PROOF_REJECTED` and
+not broadcast, so nothing is paid (11.3 item 8). The proof of a payment made in time, and every repeat of it, is answered within the proof window
 of [11.3](#113-proof-response), up to 15 minutes after `expiryDate`, with `PROOF_PENDING`, 200 or `PROOF_REJECTED`,
 never with `QUOTE_EXPIRED`, and with `PROOF_PENDING`, never `PROOF_REJECTED`, while the provider cannot see the
 payment yet, also for a double payment (11.3 items 9 and 10). A provider MUST NOT issue details whose amount it cannot
