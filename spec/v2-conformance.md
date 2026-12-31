@@ -19,7 +19,7 @@ This file describes every field, constraint, function, action and hook the set u
 | `profiles` | The four profiles with their meaning: `v2`, `v1`, `parallel` (v1 and v2 by one provider), `v2-only`. |
 | `providerKinds` | Which profiles a provider of each kind runs: v1-only `v1`; parallel `v2`, `v1`, `parallel`; v2-only `v2`, `v2-only`. |
 | `errorCodes` | The error codes of section 13.2 with their HTTP status. |
-| `registry` | `methods`: the registered method names (1.1); `proofKinds`: the proof kinds (11.2). |
+| `registry` | `methods`: the registered method names (1.1); `assets`: per method name, its registered asset names (1.1); `proofKinds`: the proof kinds (11.2). |
 | `bodyKinds` | Named body shapes, below. |
 | `fixtures` | What a case may need from the test environment, below. |
 | `actions` | Steps that are not HTTP requests, below; the value of each entry is its description. |
@@ -54,7 +54,7 @@ environment does not offer it. The fixtures are:
 | `pending-payment` | A pay URL with a pending payment priced in a fiat currency, offering Lightning. |
 | `pending-payment-btc-price` | A pay URL with a pending payment priced in BTC. |
 | `no-pending-payment` | A known pay URL with nothing pending. |
-| `unknown-link` | URLs of the provider's host that name no link or payment. |
+| `unknown-link` | URLs of the provider's host that name no link or payment, and one that is no OpenCryptoPay link at all. |
 | `evm-token`, `evm-native` | An ERC-20 token, or the native coin, offered on an EVM method. |
 | `utxo-method` | Bitcoin or Firo offered on chain. |
 | `spark`, `binancepay` | Spark BTC, or BinancePay USDT, offered. |
@@ -160,6 +160,7 @@ names; the runner substitutes `{name}` before it reads the path.
 | `contains` | An array that contains the value. |
 | `subsetOf` | An array whose elements are all in the list. |
 | `minItems`, `maxItems` | Array length bounds. |
+| `registeredAssets` | `true` on a `methods[*]` element: its `method` is in `registry.methods` and every `assets[*].asset` is in `registry.assets` of that method, compared without regard to case (1.1). |
 | `sameOrigin` | A URL with the same scheme, host and port as the URL in the variable. |
 | `notBefore` | A timestamp not earlier than `var` plus `offsetMs`; `var` is a captured variable, `$sentAt` (the time the runner sent the current request) or `$receivedAt` (the time it received the current answer). Bounds of the draft that run from the moment the provider answers use `$sentAt`, which is never later than that moment, so network time never counts against the provider. |
 | `optional` | The constraint applies only when the field is present. |
@@ -181,6 +182,7 @@ An operand has one of `path` (a path of the current answer, or with `step` of th
 | `bolt11Expiry` | The expiry time of a BOLT11 invoice (timestamp plus expiry), as a timestamp. |
 | `sha256` | SHA-256 (lower-case hex) of the UTF-8 bytes of a string. |
 | `btcToMsat` | A BTC amount in millisatoshi. |
+| `forgeQuote` | A quote ID the provider never issued, shaped like a real one: the part after the last `.` (without a `.`, the last half) is replaced by random characters of the same length and alphabet; used by derive steps (7.2, 17.3). |
 | `v1ProofUrl` | The v1 proof URL derived from a v1 callback URL as the README defines (`/cb` replaced by `/tx`); used by derive steps. |
 
 ## Variables
@@ -221,6 +223,7 @@ The entries of `actions` describe each action; their arguments (`args`) are:
 | `spark-transfer` | Sends a Spark regtest transfer to the address of the details, the amount changed by `amountDelta` satoshi; returns the transfer ID. |
 | `callback-other-origin` | The callback URL gets another host than the pay URL. |
 | `payment-without-lightning` | The pending payment offers no Lightning. |
+| `payment-settling` | A payment for the pending payment is seen by the provider and not yet decided (booked or refused), for as long as the case runs. |
 | `hold-visibility` | From now on the provider does not see new transactions and transfers of `method`, as if its node had not received them yet (for example by pausing the node's peer connections in the test network), until `release-visibility`. Lets a case send a proof for a payment the provider cannot see yet. |
 | `release-visibility` | Ends `hold-visibility` for `method`; the provider then sees the held transactions as its node receives them. |
 | `refund-report` | Reports how received funds were handled (booked for the payment or refunded); read by `assertRefund`. |

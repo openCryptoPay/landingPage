@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -58,6 +58,78 @@
       "BinancePay",
       "TaprootAsset"
     ],
+    "assets": {
+      "Lightning": [
+        "BTC"
+      ],
+      "Bitcoin": [
+        "BTC"
+      ],
+      "Spark": [
+        "BTC"
+      ],
+      "Ethereum": [
+        "dEURO",
+        "ZCHF",
+        "USDT",
+        "USDC",
+        "DAI",
+        "ETH",
+        "WBTC"
+      ],
+      "BinanceSmartChain": [
+        "USDT",
+        "USDC",
+        "DAI",
+        "BNB"
+      ],
+      "Polygon": [
+        "USDT",
+        "USDC"
+      ],
+      "Arbitrum": [
+        "USDT",
+        "USDC"
+      ],
+      "Optimism": [
+        "USDT",
+        "USDC"
+      ],
+      "Base": [
+        "USDT",
+        "USDC"
+      ],
+      "Solana": [
+        "USDT",
+        "USDC"
+      ],
+      "Tron": [
+        "USDT"
+      ],
+      "Firo": [
+        "FIRO"
+      ],
+      "Monero": [
+        "XMR"
+      ],
+      "Zano": [
+        "ZANO"
+      ],
+      "Cardano": [
+        "ADA"
+      ],
+      "InternetComputer": [
+        "ICP",
+        "ckBTC",
+        "ckETH",
+        "ckUSDC",
+        "ckUSDT"
+      ],
+      "BinancePay": [
+        "USDT"
+      ],
+      "TaprootAsset": []
+    },
     "proofKinds": [
       "hex",
       "tx",
@@ -501,9 +573,10 @@
       ]
     },
     "unknown-link": {
-      "description": "A pay URL of the provider's host that names no link.",
+      "description": "A pay URL of the provider's host that names no link; payUrlNoLink is a URL of that host that is no OpenCryptoPay link at all (for example a path outside the link routes).",
       "provides": [
         "payUrlUnknown",
+        "payUrlNoLink",
         "statusUrlUnknown",
         "proofUrlUnknown"
       ]
@@ -1034,6 +1107,110 @@
                 "recipient"
               ],
               "errorCode": "UNKNOWN_LINK"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "V2-SCAN-010",
+      "profiles": [
+        "v2"
+      ],
+      "section": "7.1",
+      "title": "A repeated timeout counts as unparseable (0): the scan is answered normally, no error",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "rawQuery": "version=2&timeout=0&timeout=5"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "V2-SCAN-011",
+      "profiles": [
+        "v2"
+      ],
+      "section": "7.4",
+      "title": "A URL that is no OpenCryptoPay link gets UNKNOWN_LINK with the plain error body, also with version=2",
+      "strength": "MUST",
+      "needs": [
+        "unknown-link"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrlNoLink}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 404,
+            "body": {
+              "kind": "v2-error",
+              "forbidden": [
+                "standard",
+                "recipient"
+              ],
+              "errorCode": "UNKNOWN_LINK"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "V2-SCAN-012",
+      "profiles": [
+        "v2"
+      ],
+      "section": "1.1",
+      "title": "Every offered method and asset is registered",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request",
+              "required": {
+                "methods[*]": {
+                  "registeredAssets": true
+                }
+              }
             }
           }
         }
@@ -3791,6 +3968,247 @@
       ]
     },
     {
+      "id": "V2-ERR-018",
+      "profiles": [
+        "v2"
+      ],
+      "section": "17.3",
+      "title": "A forged quote ID (valid prefix, random rest) is unknown: QUOTE_EXPIRED",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment"
+      ],
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "forge",
+          "derive": {
+            "var": "forgedQuote",
+            "fn": "forgeQuote",
+            "from": {
+              "var": "quote"
+            }
+          }
+        },
+        {
+          "name": "details",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{forgedQuote}",
+              "method": "Lightning",
+              "asset": "BTC"
+            }
+          },
+          "expect": {
+            "status": 404,
+            "body": {
+              "kind": "v2-error",
+              "forbidden": [
+                "pr",
+                "uri"
+              ],
+              "errorCode": "QUOTE_EXPIRED"
+            },
+            "timing": {
+              "maxMs": 10000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "V2-ERR-019",
+      "profiles": [
+        "v2"
+      ],
+      "section": "8.2",
+      "title": "While a payment is seen and not yet decided the callback gives TEMPORARILY_UNAVAILABLE with retryAfter, also for a repeat",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment",
+        "provider-fixture"
+      ],
+      "fixture": "payment-settling: a payment for the pending payment is seen and not yet decided.",
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "first",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "Lightning",
+              "asset": "BTC"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-details"
+            },
+            "timing": {
+              "maxMs": 10000
+            }
+          }
+        },
+        {
+          "name": "settle",
+          "action": "fixture",
+          "args": {
+            "hook": "payment-settling"
+          }
+        },
+        {
+          "name": "repeat",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "Lightning",
+              "asset": "BTC"
+            }
+          },
+          "expect": {
+            "status": 503,
+            "body": {
+              "kind": "v2-error",
+              "required": {
+                "retryAfter": {
+                  "type": "number"
+                }
+              },
+              "forbidden": [
+                "pr",
+                "uri"
+              ],
+              "errorCode": "TEMPORARILY_UNAVAILABLE"
+            },
+            "timing": {
+              "maxMs": 10000
+            }
+          }
+        },
+        {
+          "name": "rescan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "other",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "Lightning",
+              "asset": "BTC"
+            }
+          },
+          "expect": {
+            "status": 503,
+            "body": {
+              "kind": "v2-error",
+              "required": {
+                "retryAfter": {
+                  "type": "number"
+                }
+              },
+              "forbidden": [
+                "pr",
+                "uri"
+              ],
+              "errorCode": "TEMPORARILY_UNAVAILABLE"
+            },
+            "timing": {
+              "maxMs": 10000
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "V2-PROOF-001",
       "profiles": [
         "v2"
@@ -5434,6 +5852,126 @@
       ]
     },
     {
+      "id": "V2-PROOF-014",
+      "profiles": [
+        "v2"
+      ],
+      "section": "11.3",
+      "title": "First hex submission while another payment is seen and not yet booked: PROOF_REJECTED, not broadcast",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment",
+        "evm-token",
+        "evm-proof-hex",
+        "testnet-payment",
+        "provider-fixture"
+      ],
+      "fixture": "payment-settling: a payment for the pending payment is seen and not yet decided.",
+      "steps": [
+        {
+          "name": "scan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
+          }
+        },
+        {
+          "name": "details",
+          "request": {
+            "method": "GET",
+            "url": "{callback}",
+            "query": {
+              "version": "2",
+              "quote": "{quote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-details"
+            },
+            "timing": {
+              "maxMs": 10000
+            },
+            "capture": {
+              "dQuote": "quote",
+              "amount": "amount",
+              "expiryDate": "expiryDate",
+              "proofUrl": "proof.url",
+              "statusUrl": "statusUrl",
+              "uri": "uri",
+              "pr": "pr",
+              "detailsAt": "$receivedAt"
+            }
+          }
+        },
+        {
+          "name": "sign",
+          "action": "signTransaction",
+          "args": {
+            "uri": "{uri}"
+          }
+        },
+        {
+          "name": "settle",
+          "action": "fixture",
+          "args": {
+            "hook": "payment-settling"
+          }
+        },
+        {
+          "name": "proof",
+          "request": {
+            "method": "GET",
+            "url": "{proofUrl}",
+            "query": {
+              "quote": "{dQuote}",
+              "method": "{evmMethod}",
+              "asset": "{evmToken}",
+              "hex": "{hex}"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_REJECTED"
+            }
+          }
+        },
+        {
+          "name": "check",
+          "action": "assertNotBroadcast",
+          "args": {
+            "txHash": "{txHash}",
+            "ms": 60000
+          }
+        }
+      ]
+    },
+    {
       "id": "V2-STATUS-001",
       "profiles": [
         "v2"
@@ -6201,6 +6739,44 @@
       ]
     },
     {
+      "id": "V2-SIMPLE-006",
+      "profiles": [
+        "v2"
+      ],
+      "section": "9",
+      "title": "Simplified flow: parameters are checked before NO_PENDING_PAYMENT (missing asset gives INVALID_REQUEST asset)",
+      "strength": "MUST",
+      "needs": [
+        "no-pending-payment"
+      ],
+      "steps": [
+        {
+          "name": "simple",
+          "request": {
+            "method": "GET",
+            "url": "{payUrlIdle}",
+            "query": {
+              "version": "2",
+              "timeout": "0",
+              "method": "Lightning"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "body": {
+              "kind": "v2-error",
+              "required": {
+                "field": {
+                  "equals": "asset"
+                }
+              },
+              "errorCode": "INVALID_REQUEST"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "V1-SCAN-001",
       "profiles": [
         "v1"
@@ -6851,17 +7427,14 @@
             }
           },
           "expect": {
-            "status": 400,
-            "body": {
-              "required": {
-                "status": {
-                  "equals": "ERROR"
-                }
-              },
-              "forbidden": [
-                "pr",
-                "version"
+            "status": {
+              "range": [
+                400,
+                499
               ]
+            },
+            "body": {
+              "kind": "v1-error"
             }
           }
         }
@@ -8624,7 +9197,7 @@
         "parallel"
       ],
       "section": "8.1",
-      "title": "LUD-06 callback ?amount= after the payment ended: HTTP 404 with the LUD-06 error body",
+      "title": "LUD-06 callback ?amount= after the payment ended: the v1 error answer (HTTP 404, v1 body)",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -8674,7 +9247,7 @@
           "expect": {
             "status": 404,
             "body": {
-              "kind": "lud06-error"
+              "kind": "v1-error"
             }
           }
         }

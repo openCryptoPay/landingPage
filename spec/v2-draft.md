@@ -325,7 +325,7 @@ request, which v1 also understands, and waits long enough for a v1 answer as wel
 | Parameter | Presence | Meaning |
 | --- | --- | --- |
 | `version` | REQUIRED | `2`. |
-| `timeout` | REQUIRED for the wallet | Whole number of seconds to wait for a pending payment when none is pending yet, from `0` to `10`. A wallet MUST send it on every pay request, also `timeout=0`, because a v1-only provider treats an absent `timeout` as 10 s. A v2 provider MUST treat an absent, empty or unparseable value as `0` (Proposal P2, section 19) and a value above `10` as `10`. |
+| `timeout` | REQUIRED for the wallet | Whole number of seconds to wait for a pending payment when none is pending yet, from `0` to `10`. A wallet MUST send it on every pay request, also `timeout=0`, because a v1-only provider treats an absent `timeout` as 10 s. A v2 provider MUST treat an absent, empty or unparseable value as `0` (Proposal P2, section 19) and a value above `10` as `10`. A repeated `timeout` counts as unparseable; a pay request is never refused because of `timeout`. |
 | `method`, `asset`, `payerdata` | OPTIONAL | Only for the [simplified flow](#9-simplified-flow). |
 
 While no payment is pending, the provider MUST hold the request until a payment is pending or `timeout` seconds have
@@ -360,7 +360,7 @@ HTTP 200 with this JSON object. Fields marked "v1" have the meaning of the same 
 | `recipient` | object | REQUIRED | v1 recipient object. `name` is REQUIRED; every other v1 field (`address`, `phone`, `mail`, `website`, `registrationNumber`, `storeType`, `merchantCategory`, `goodsType`, `goodsCategory`) is OPTIONAL with its v1 meaning. |
 | `route` | string | OPTIONAL | v1: the provider's route label. Informative. |
 | `quote` | object | REQUIRED | The scan quote. |
-| `quote.id` | string | REQUIRED | ID of the scan quote, sent with the callback. Every pay request answer MUST carry a new `quote.id`, so that two wallets scanning the same payment never share a scan quote ([16.5](#165-parallel-operation); Proposal P14, section 19). |
+| `quote.id` | string | REQUIRED | ID of the scan quote, sent with the callback. Every pay request answer MUST carry a new `quote.id`, so that two wallets scanning the same payment never share a scan quote ([16.5](#165-parallel-operation); Proposal P14, section 19). A provider that does not store its scan quotes MUST be able to verify that it issued a `quote.id` (for example with a message authentication code in it); a value it cannot verify is unknown and gets `QUOTE_EXPIRED` ([17.3](#173-replay-and-reuse)). |
 | `quote.expiration` | string | REQUIRED | Timestamp until which the wallet may call the callback with this `quote.id`. |
 | `quote.payment` | string | REQUIRED | ID of the pending payment. Unchanged for the whole payment. |
 | `requestedAmount` | object | REQUIRED | The price of the pending payment. |
@@ -569,7 +569,8 @@ When no payment is pending after the wait of `timeout`, the provider answers HTT
 ```
 
 A provider MUST answer a pay URL it does not know with HTTP 404, code `UNKNOWN_LINK` and the plain error body
-(without `standard`), so that a wallet can tell an invalid link from a register with nothing to pay.
+(without `standard`), so that a wallet can tell an invalid link from a register with nothing to pay. This includes a
+URL of its host that is no OpenCryptoPay link at all, also when the request carries `version=2`.
 
 ## 8. Transaction details (callback)
 
@@ -592,19 +593,19 @@ Each parameter MUST appear at most once; a repeated parameter is `INVALID_REQUES
 A wallet MUST call the callback only for a method and asset the payer has explicitly chosen for this payment, and
 MUST NOT call it for several methods or assets in advance or in parallel. Confirming a method the wallet preselected
 counts as a choice. The callback is where the provider obtains an amount, possibly at a cost, and decision 2
-([2](#2-why-version-2)) keeps that step behind the payer's choice.
+([2](#2-why-version-2)) keeps that step behind the payer's choice. This rule binds wallets. The provider's own
+informative web page (non-goal 5) MAY fetch details for a method whose amount is an immediate amount
+([7.3](#73-immediate-amounts)).
 
 A callback request without `version` is outside v2, like a pay request without `version` (6.1). This includes the
 LUD-06 path `GET <callback>?amount=<millisatoshi>` without `method`, the second step of LUD-06, and every v1 callback.
-A parallel provider answers such a request exactly as v1 and LUD-06 define it, with v1 and LUD-06 error bodies: on the
-LUD-06 path it answers as LUD-06 defines it, with `{"pr": "...", "routes": []}` or an LUD-06 error, for the pending
-payment and independent of any v2 quote. This draft adds two rules to that path, the same as at a v2-only provider
-(16.4 item 2; Proposal P13, section 19): an `amount` that does not equal the LUD-06 amount (`minSendable`) of the
-pending payment MUST get HTTP 400 with the LUD-06 error body, and a request after the payment is no longer pending
-MUST get HTTP 404 with the LUD-06 error body. A v2-only provider answers it as
-[16.4](#164-providers-that-serve-v2-only) defines. v2 error codes and the v2 error body are never used for such a
-request. As for the pay request (6.1), a callback with `version=1` or with any other value than `2` is treated as if
-`version` were absent.
+A parallel provider answers such a request exactly as v1 defines it, including its v1 error answers (6.1, non-goal 2,
+[16.2](#162-what-a-parallel-provider-does-for-v1-wallets)): on the LUD-06 path with `{"pr": "...", "routes": []}` for
+the pending payment, independent of any v2 quote, and otherwise with the v1 error answer. A v2-only provider answers
+it as [16.4](#164-providers-that-serve-v2-only) defines, including the LUD-06 error bodies of 16.4 item 2 (HTTP 400
+for another `amount`, HTTP 404 after the payment is no longer pending; Proposal P13, section 19). v2 error codes and the
+v2 error body are never used for such a request. As for the pay request (6.1), a callback with `version=1` or with any
+other value than `2` is treated as if `version` were absent.
 
 ### 8.2 Provider behaviour
 
@@ -614,7 +615,10 @@ request. As for the pay request (6.1), a callback with `version=1` or with any o
    until their `expiryDate`, so that a wallet that lost the answer gets it again; the 30 s minimum of `expiryDate`
    ([14](#14-timing-rules)) counts from when those details were first sent, not from a repeat); payment no longer
    pending (`PAYMENT_NOT_PENDING`, which also wins over item 4: a repeated callback after the payment has ended gets
-   `PAYMENT_NOT_PENDING`, not the issued details, so that nobody pays an ended payment); method and asset not in the
+   `PAYMENT_NOT_PENDING`, not the issued details, so that nobody pays an ended payment); a payment for the pending
+   payment has been seen and is not yet decided (`TEMPORARILY_UNAVAILABLE`, HTTP 503 with `retryAfter`, which also
+   wins over item 4: no details are handed out while a first payment settles, because they invite a second
+   payment); method and asset not in the
    pay request or `available` false (`METHOD_UNAVAILABLE`); payer data (`PAYER_DATA_INVALID`).
 2. It obtains the amount for this choice (from its own data or from a third party) and creates the binding offer.
 3. If it cannot obtain an amount within the [callback bound](#14-timing-rules), or the third party refuses, it MUST
@@ -789,8 +793,9 @@ and its `quote` is the new scan quote this request created:
 
 1. While the callback runs, the wallet shows that it is getting the amount and lets the payer cancel. It waits at
    least 12 seconds for the answer ([14](#14-timing-rules)).
-2. On a timeout, or on `TEMPORARILY_UNAVAILABLE`, the wallet MAY repeat the identical request once; the provider
-   returns the same details if it issued any (8.2 item 4). After that it treats the choice as unavailable.
+2. On a timeout the wallet MAY repeat the identical request once; the provider returns the same details if it issued
+   any (8.2 item 4). After that it treats the choice as unavailable. On `TEMPORARILY_UNAVAILABLE` it waits
+   `retryAfter` and then fetches the pay request again: a payment may be settling (8.2 item 1).
 3. On `METHOD_UNAVAILABLE` the wallet returns to the method list of the pay request and lets the payer choose another
    method; it SHOULD NOT offer the same choice again for this scan quote.
 4. On `QUOTE_EXPIRED` or `PAYMENT_NOT_PENDING` it fetches the pay request again.
@@ -805,8 +810,11 @@ As in v1, a wallet MAY combine the pay request and the callback in one call:
 
 `GET <pay URL>?version=2&timeout=<seconds>&method=<method>&asset=<asset>[&payerdata=<urlencoded JSON>]`
 
-The provider applies the pay request rules (including `timeout` and `NO_PENDING_PAYMENT`), creates the scan quote,
-and then answers as the callback would answer for that quote, method and asset. The answer is transaction details or
+A request with `version=2` that carries `method` or `asset` is a simplified-flow request. The provider first checks
+the parameters as 8.2 item 1 does (a missing, repeated or malformed `method`, `asset` or
+`payerdata` gets `INVALID_REQUEST` with `field`), then applies the pay request rules (including `timeout` and
+`NO_PENDING_PAYMENT`), creates the scan quote, and then answers as the callback would answer for that quote, method
+and asset. The answer is transaction details or
 an error body. Details answered on this path carry `displayName` and `metadata` (8.3), and their `proof.url` and
 `statusUrl` have the scheme, host and port of the requested URL, because the wallet has seen no pay request: it uses
 these in place of the pay request's `displayName`, `metadata` and `callback` for the checks of
@@ -989,19 +997,21 @@ the first result that applies:
    `method` or `asset` (in this order).
 7. The proof kind: none or more than one of `hex`, `tx`, `sender` and `userOp` (`INVALID_REQUEST`, `field` `proof`),
    or one that `proof.accepts` does not list (`INVALID_REQUEST`, `field` naming that kind).
-8. The provider cannot see the reported transaction, user operation, transfer or approval yet, or cannot decide on
+8. A first `hex` submission while another payment for the pending payment has been seen and is not yet booked:
+   `PROOF_REJECTED`. The provider MUST NOT broadcast that transaction; nothing was paid.
+9. The provider cannot see the reported transaction, user operation, transfer or approval yet, or cannot decide on
    it yet: `PROOF_PENDING`, on every method (as [11.4](#114-spark-retries) states for Spark), also when the pending
    payment was completed by another payment meanwhile. A provider MUST NOT answer `PROOF_REJECTED` for a
    transaction or transfer it cannot see yet; an unseen transaction always gets `PROOF_PENDING` first. A `hex`
    proof carries the transaction itself, so the provider sees it on receipt; it may still answer `PROOF_PENDING`
    while it cannot decide.
-9. The pending payment was completed by another payment: the proof is a double payment. Once the provider sees it,
-   it does not book it, answers `PROOF_REJECTED`, also for a `hex` proof received after `expiryDate`, and refunds
-   funds it received under [15](#15-refunds-and-cashback) ([16.5](#165-parallel-operation); Proposal P14,
-   section 19). A double payment therefore gets `PROOF_PENDING` while unseen and `PROOF_REJECTED` once seen.
-10. A `hex` proof whose signed transaction the provider had not received before `expiryDate`: `QUOTE_EXPIRED`
+10. The pending payment was completed by another payment: the proof is a double payment. Once the provider sees it,
+    it does not book it, answers `PROOF_REJECTED`, also for a `hex` proof received after `expiryDate`, and refunds
+    funds it received under [15](#15-refunds-and-cashback) ([16.5](#165-parallel-operation); Proposal P14,
+    section 19). A double payment therefore gets `PROOF_PENDING` while unseen and `PROOF_REJECTED` once seen.
+11. A `hex` proof whose signed transaction the provider had not received before `expiryDate`: `QUOTE_EXPIRED`
     (below).
-11. Otherwise the payment itself decides: 200, or `PROOF_REJECTED` when it fails the rules of the details.
+12. Otherwise the payment itself decides: 200, or `PROOF_REJECTED` when it fails the rules of the details.
 
 **Proof window.** The `quote` of issued details stays valid at the proof endpoint until 15 minutes after their
 `expiryDate` for a payment made in time, which means:
@@ -1065,7 +1075,7 @@ used again. v2 replaces that procedure as follows:
 2. The provider answers `PROOF_REJECTED` only when it has seen the transfer and it fails a v1 acceptance rule (wrong
    address, wrong amount, created outside the validity of any Spark details of this payment, or assigned to another
    quote), or when it has seen the transfer and the pending payment was completed by another payment (a double
-   payment, 11.3 item 9, refunded under [15](#15-refunds-and-cashback)). The quote of these details cannot be used
+   payment, 11.3 item 10, refunded under [15](#15-refunds-and-cashback)). The quote of these details cannot be used
    again for a Spark proof, as in v1.
 3. After `PROOF_REJECTED` or `QUOTE_EXPIRED` the wallet MUST NOT send a second transfer. It MAY report the same
    transfer ID once more under new details: it fetches the v2 pay request again, calls the callback for `Spark` and
@@ -1103,7 +1113,7 @@ it MAY ask again; a timeout says nothing about the payment.
 | Field | Type | Presence | Meaning |
 | --- | --- | --- | --- |
 | `version` | number | REQUIRED | `2`. |
-| `status` | string | REQUIRED | `Pending`, `Completed`, `Cancelled` or `Expired`. Every value except `Pending` is final. |
+| `status` | string | REQUIRED | `Pending`, `Completed`, `Cancelled` or `Expired`. Every value except `Pending` is final. `Pending` may last longer than the callback's `PAYMENT_NOT_PENDING`, until the provider's final settlement read; after that read the status MUST be final. |
 
 ```json
 {
@@ -1184,6 +1194,9 @@ unknown quote and a status request get this body at every v2 provider.
 The HTTP status of each code is fixed. A wallet decides by `code`; a wallet that does not know a code decides by the
 HTTP status: an error status from 400 to 499 is final for this request, 500 and above MAY be retried.
 
+The twelve codes are the maximum set; a provider uses only those its behaviour can produce. A provider that lists no
+`payerData` never answers `PAYER_DATA_INVALID`.
+
 | Code | HTTP | Endpoints | Meaning | Wallet action |
 | --- | --- | --- | --- | --- |
 | `NO_PENDING_PAYMENT` | 404 | pay request, simplified flow | No payment is pending at this register. | Tell the payer; MAY ask again with `timeout`. |
@@ -1193,9 +1206,9 @@ HTTP status: an error status from 400 to 499 is final for this request, 500 and 
 | `METHOD_UNAVAILABLE` | 400 | callback, simplified flow | The method and asset are not offered, currently not available, or the provider could not obtain an amount in time. | Offer another method. |
 | `PAYER_DATA_INVALID` | 400 | callback, simplified flow | A mandatory kind is missing or a kind is malformed; `field` (REQUIRED) names the kind. | Correct the payer data or give up. |
 | `INVALID_REQUEST` | 400 | all | A parameter is missing, repeated or malformed; `field` (REQUIRED) names it. | Final. |
-| `PROOF_REJECTED` | 400 | proof | The provider refuses the proof for good, only for a transaction or transfer it has seen, also for a payment made after the pending payment was completed by another payment (11.3 items 8 and 9, 16.5). | Do not pay again; show the failure. Exception: a `hex` proof answered so on its first submission was never broadcast, and the wallet MAY fetch the pay request again (11.3). |
-| `PROOF_PENDING` | 503 | proof | The provider cannot decide on the proof yet, in particular while it cannot see the reported transaction or transfer, also a double payment (11.3 item 8). | Repeat the same proof after `retryAfter`, at most until 15 minutes after the payment was sent; the payment counts as sent (also for `hex`), so the wallet MUST NOT pay again (11.3). |
-| `TEMPORARILY_UNAVAILABLE` | 503 | all | The provider cannot serve the request now. | Retry later or choose another method. On the proof: repeat the same proof as after `PROOF_PENDING`; never pay again (11.3). |
+| `PROOF_REJECTED` | 400 | proof | The provider refuses the proof for good, only for a transaction or transfer it has seen, also for a payment made after the pending payment was completed by another payment, and for a first `hex` submission while another payment settles (11.3 items 8 to 10, 16.5). | Do not pay again; show the failure. Exception: a `hex` proof answered so on its first submission was never broadcast, and the wallet MAY fetch the pay request again (11.3). |
+| `PROOF_PENDING` | 503 | proof | The provider cannot decide on the proof yet, in particular while it cannot see the reported transaction or transfer, also a double payment (11.3 item 9). | Repeat the same proof after `retryAfter`, at most until 15 minutes after the payment was sent; the payment counts as sent (also for `hex`), so the wallet MUST NOT pay again (11.3). |
+| `TEMPORARILY_UNAVAILABLE` | 503 | all | The provider cannot serve the request now; on the callback also while a payment for the pending payment has been seen and is not yet decided (8.2 item 1), with `retryAfter`. | Retry later or choose another method. On the callback: wait `retryAfter`, then fetch the pay request again (8.4 item 2). On the proof: repeat the same proof as after `PROOF_PENDING`; never pay again (11.3). |
 | `RATE_LIMITED` | 503 | all | Too many requests. | Retry after `retryAfter`. On the proof: as for `TEMPORARILY_UNAVAILABLE`. |
 | `INTERNAL_ERROR` | 500 | all | Unexpected provider error. | Retry later. On the proof: as for `TEMPORARILY_UNAVAILABLE`. |
 
@@ -1389,12 +1402,12 @@ one pending payment and do not disturb each other. A parallel provider MUST give
    method the first payment the provider accepts. The provider's own booking decides the order.
 5. **After the payment has ended.** Every other quote and details of the payment end with it: a v2 callback gets
    `PAYMENT_NOT_PENDING`, or `QUOTE_EXPIRED` once its scan quote is past `quote.expiration` (8.2 item 1 checks the
-   quote first); a v1 callback gets HTTP 404 with the v1 error body; the LUD-06 callback gets HTTP 404 with the LUD-06
-   error body (8.1); a pay request gets
+   quote first); a v1 callback and the LUD-06 callback get the v1 error answer, HTTP 404 with the v1 error body
+   (8.1; at a v2-only provider the LUD-06 error body, 16.4 item 2); a pay request gets
    `NO_PENDING_PAYMENT` (v2) or the v1 404 answer, or shows the next pending payment with another `quote.payment`.
 6. **A second payment is a double payment and is never lost.** A payment made under any other quote of the ended
    payment is not booked for it. Its proof gets `PROOF_PENDING` under v2 while the provider cannot see the payment
-   yet and then `PROOF_REJECTED` (11.3 items 8 and 9), or a v1 error with HTTP 400 under v1, also inside the proof
+   yet and then `PROOF_REJECTED` (11.3 items 9 and 10), or a v1 error with HTTP 400 under v1, also inside the proof
    window ([17.1](#171-binding-quote)). The provider MUST NOT broadcast the `hex` transaction of such
    a proof, so a wallet whose `hex` proof was refused this way on its first submission has paid nothing (11.3). Funds
    that did arrive (an on-chain, Spark or ICP transfer, a paid invoice, a Binance Pay payment) are handled as a refund
@@ -1416,14 +1429,14 @@ provider, the cases `OC-*` a v2-only provider. The conformance set `spec/v2-conf
 | --- | --- | --- |
 | `PC-01` | v1 scan, then a v2 callback with the v1 quote. | `QUOTE_EXPIRED`, HTTP 404, v2 body; no details (8.2). |
 | `PC-02` | v2 scan, then a v1 callback (no `version`) with the v2 quote. | HTTP 404, v1 body; no details (8.2). |
-| `PC-03` | v2 scan, then the LUD-06 callback `?amount=` (no `version`). | Answered as LUD-06 for the pending payment, independent of the v2 quote: `pr` for the LUD-06 amount of the v1 answer, otherwise HTTP 400 with a LUD-06 error (8.1). |
+| `PC-03` | v2 scan, then the LUD-06 callback `?amount=` (no `version`). | Answered as LUD-06 for the pending payment, independent of the v2 quote: `pr` for the LUD-06 amount of the v1 answer, otherwise the v1 error answer (8.1). |
 | `PC-04` | Pay request or callback with `version=1` or `version=3`. | Treated as without `version`: v1 answer (6.1, 8.1). |
 | `PC-05` | One wallet asks v1, another v2, for the same pending payment. | Each gets its own quote and, after its callback, its own details; both stay valid until their own expiry (16.5 item 3). |
 | `PC-06` | Two wallets of the same version scan the same payment at once. | Each gets its own scan quote and its own details (7.2, 16.5 item 3). |
 | `PC-07` | Both wallets pay. | The first payment the provider books completes the payment (16.5 item 4). |
 | `PC-08` | The losing wallet calls the callback after the payment ended. | v2: `PAYMENT_NOT_PENDING`, HTTP 404, or `QUOTE_EXPIRED`, HTTP 404, once its scan quote has expired. v1: HTTP 404, v1 body (16.5 item 5). |
 | `PC-09` | The losing wallet fetches the pay request after the payment ended. | v2: `NO_PENDING_PAYMENT`, HTTP 404, or the next payment; v1: the v1 404 answer, or the next payment (16.5 item 5). |
-| `PC-10` | The losing wallet had already paid and sends its proof. | v2: `PROOF_PENDING`, HTTP 503, while the provider cannot see the payment yet (11.3 item 8), then `PROOF_REJECTED`, HTTP 400, as the final answer, also for a `hex` proof received after `expiryDate` (11.3 item 9); v1: v1 error, HTTP 400. A `hex` transaction is not broadcast; received funds are refunded under 15 (16.5 item 6). |
+| `PC-10` | The losing wallet had already paid and sends its proof. | v2: `PROOF_PENDING`, HTTP 503, while the provider cannot see the payment yet (11.3 item 9), then `PROOF_REJECTED`, HTTP 400, as the final answer, also for a `hex` proof received after `expiryDate` (11.3 item 10); v1: v1 error, HTTP 400. A `hex` transaction is not broadcast; received funds are refunded under 15 (16.5 item 6). |
 | `PC-11` | The same payment is paid once under a v1 quote and once under v2 details. | The first booked completes it; the second is handled as `PC-10`: under v2 `PROOF_PENDING` while unseen, then `PROOF_REJECTED`, and a refund under 15 (16.5 items 4 and 6). |
 | `PC-12` | A proof shaped like v1 (no `asset`) names a v2 quote. | Judged as v2: `INVALID_REQUEST`, HTTP 400, `field` `asset`; nothing broadcast (11.3, 16.5 item 7). |
 | `PC-13` | A proof with v2 parameters names a v1 quote. | Judged and answered as v1, without `version` (6.2, 16.5 item 7). |
@@ -1432,7 +1445,7 @@ provider, the cases `OC-*` a v2-only provider. The conformance set `spec/v2-conf
 | `PC-16` | A wallet polls the pay URL after a payment of the other version completed the payment. | v2 request: `NO_PENDING_PAYMENT` or another `quote.payment`; v1 request: the v1 404 answer or another payment (12). |
 | `PC-17` | `timeout` on requests of both versions; `wait` on the status. | `timeout` follows the version of each request (v2: absent is `0`, at most 10 s; v1: as v1); `wait` exists only on the v2 status and is the same whatever version paid (12). |
 | `PC-18` | A v1 simplified-flow request (no `version`, with `method` and `asset`). | v1 transaction details or a v1 error as the README defines (9). |
-| `PC-19` | The LUD-06 callback `?amount=` after the payment ended. | HTTP 404, LUD-06 body (8.1, 16.5 item 5). |
+| `PC-19` | The LUD-06 callback `?amount=` after the payment ended. | The v1 error answer: HTTP 404, v1 body (8.1, 16.5 item 5). |
 | `OC-01` | v2-only provider: pay request without `version` (or `version=1`, `version=3`), payment pending, Lightning offered. | HTTP 200, plain LUD-06 pay request without OpenCryptoPay fields (16.4 item 1a). |
 | `OC-02` | Same, Lightning not offered. | HTTP 400, LUD-06 body (16.4 item 1b). |
 | `OC-03` | Same, no payment pending after the wait. | HTTP 404, LUD-06 body (16.4 item 1c). |
@@ -1455,10 +1468,12 @@ made as `uri` or `pr` describes and sent before `expiryDate` (for `hex`: receive
 `expiryDate`), MUST be accepted by the provider for the pending payment unless the payment was already completed by
 other funds (also funds paid by another wallet or under the other version, [16.5](#165-parallel-operation)); in that
 case the provider answers its proof with `PROOF_PENDING` while it cannot see the payment yet and then with
-`PROOF_REJECTED`, and the refund rules apply. Its proof, and every repeat of it, is answered within the proof window
+`PROOF_REJECTED`, and the refund rules apply. A first `hex` submission while another payment for the pending
+payment has been seen and is not yet booked is also refused with `PROOF_REJECTED` and not broadcast, so nothing is
+paid (11.3 item 8). Its proof, and every repeat of it, is answered within the proof window
 of [11.3](#113-proof-response), up to 15 minutes after `expiryDate`, with `PROOF_PENDING`, 200 or `PROOF_REJECTED`,
 never with `QUOTE_EXPIRED`, and with `PROOF_PENDING`, never `PROOF_REJECTED`, while the provider cannot see the
-payment yet, also for a double payment (11.3 items 8 and 9). A provider MUST NOT issue details whose amount it cannot
+payment yet, also for a double payment (11.3 items 9 and 10). A provider MUST NOT issue details whose amount it cannot
 honour, and MUST answer `METHOD_UNAVAILABLE` instead. A wallet that has sent a payment, including a `hex` proof once any
 submission was answered 200 or with HTTP 500 or above or got no answer, MUST NOT pay again for the same pending
 payment, on any method (11.3).
@@ -1475,6 +1490,8 @@ that a payment sent at `expiryDate` still reaches it in time.
 
 - Quote IDs and payment IDs MUST be unguessable (at least 64 bits of randomness), because whoever knows a quote ID can
   send proofs for it.
+- A provider that does not store its scan quotes MUST be able to verify that it issued a quote ID (for example with
+  a message authentication code in it). A quote ID it cannot verify is unknown: `QUOTE_EXPIRED` (7.2).
 - A repeated callback returns the same details (8.2 item 4); a repeated proof returns the recorded result (11.3).
   Both make retries safe.
 - A transaction hash, signed transaction, user-operation hash or transfer ID completes at most one payment. On EVM
@@ -1554,7 +1571,7 @@ only in the forms of v1. The status URL reveals only the status of one payment t
 | Proof URL derived by replacing `/cb` with `/tx` | Changed to the explicit `proof.url`. | Rewriting URLs is fragile (wallets cut it from `hint`); an explicit URL is unambiguous. |
 | Proof parameters `quote`, `method`, `hex`/`tx`/`sender`, `asset` for ICP | Kept; `asset` REQUIRED for all methods; accepted kinds listed per method in `methods[].proofKinds` of the pay request and again in `proof.accepts`; `userOp` added as an OPTIONAL kind for ERC-4337 user-operation hashes on EVM methods, while `tx` stays a transaction hash (Proposal P8, section 19). | Existing wallets already send `asset`; providers differ in `hex`/`tx` support, and a wallet learns before any callback whether it can prove a method. One meaning per kind keeps two implementations interoperable. |
 | Lightning invoice description (v1 sets no rule) | Added: `description_hash` is SHA-256 of `metadata` alone (provider MUST); the wallet SHOULD check it (Proposal P12, section 19). | Lets the wallet tie the invoice to what it showed; the current LUD-06 no longer requires it, so the draft states it itself. |
-| LUD-06 callback with `amount` (millisatoshi) | Kept outside v2 (no `version`): LUD-06 answers and LUD-06 error bodies, at every provider (8.1, 16.4). | Plain LNURL wallets depend on it. |
+| LUD-06 callback with `amount` (millisatoshi) | Kept outside v2 (no `version`): LUD-06 answers; v1 error answers at a parallel provider, LUD-06 error bodies at a v2-only provider (8.1, 16.4). | Plain LNURL wallets depend on it. |
 | Crypto transaction per chain (EVM, Bitcoin, Firo, Monero, Zano, Solana, Tron, Cardano, Spark, ICP, Lightning, BinancePay) | Kept as in v1, with `minFee` from the details. | No reason to change chain handling. |
 | `TaprootAsset` | Kept as a name without defined details. | Unchanged from v1. |
 | Spark acceptance rules and required proof | Kept. | Unchanged. |
@@ -1707,7 +1724,7 @@ decisions of [2](#2-why-version-2) are not open here.
   with HTTP 400 (no Lightning) or 404 (no pending payment, unknown link); `timeout` as in 7.1; the LUD-06 callback with
   `amount` and nothing else outside v2; the 100 ms rule as a SHOULD ([16.4](#164-providers-that-serve-v2-only),
   [14](#14-timing-rules)). On the LUD-06 path a wrong `amount` gets HTTP 400 and a request after the payment ended
-  HTTP 404, both with the LUD-06 error body, at every v2 provider, parallel or v2-only (8.1).
+  HTTP 404, both with the LUD-06 error body; a parallel provider keeps its v1 error answers there (8.1).
 - Reason: plain LNURL wallets keep paying over Lightning; a v1 wallet cannot mistake the answer for an OpenCryptoPay
   pay request without amounts and gets no quote under which it could lose funds; the LUD-06 error body is the one
   error form every LNURL wallet reads; the HTTP statuses follow what existing wallets read (404 nothing to pay, 400
