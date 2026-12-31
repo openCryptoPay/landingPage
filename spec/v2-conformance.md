@@ -29,7 +29,9 @@ This file describes every field, constraint, function, action and hook the set u
 
 Each entry of `bodyKinds` (`v2-pay-request`, `v2-details`, `v2-error`, `v2-no-pending`, `v2-proof-ok`,
 `v2-status`, `v1-pay-request`, `v1-details`, `v1-error`, `v1-no-pending`, `lud06-pay-request`, `lud06-error`,
-`lud06-invoice`) has:
+`lud06-invoice`, `neither-v1-nor-v2`) has the fields below. `neither-v1-nor-v2` is the body of 6.2 that is neither
+a v1 nor a v2 body (the answer of a provider that refuses unknown parameters): no JSON object at all, or a JSON
+object without `version`, `standard`, `possibleStandards` and `tag`.
 
 | Field | Meaning |
 | --- | --- |
@@ -39,6 +41,7 @@ Each entry of `bodyKinds` (`v2-pay-request`, `v2-details`, `v2-error`, `v2-no-pe
 | `extends` | Another kind whose rules apply as well (`v2-no-pending` extends `v2-error`). |
 | `requiredOneOf` | A list of path lists: the body must contain every path of at least one of the lists (`v1-details`: `uri` or `pr`). |
 | `exactFields` | The body must have exactly these top-level fields and no other (`lud06-error`: `status` and `reason`). |
+| `allowNonJson` | `true`: a body that is no JSON object also matches the kind; the other rules apply only to a JSON object (`neither-v1-nor-v2`). |
 
 ### Fixtures
 
@@ -60,11 +63,19 @@ environment does not offer it. The fixtures are:
 | `immediate-amounts` | The BTC-priced pay request carries an immediate Lightning amount. |
 | `status-url` | The provider offers `statusUrl`. |
 | `onchain-v1` | An on-chain asset the parallel provider lists with an amount in v1 and offers in v2. |
+| `onchain-v1-proof-tx` | The v2 pay request lists `tx` among the proof kinds of the `onchain-v1` method. |
+| `evm-proof-hex`, `evm-proof-tx`, `evm-proof-userop` | The v2 pay request lists `hex`, `tx` or `userOp` among the proof kinds of the EVM method. |
+| `erc4337-testnet` | An ERC-4337 smart account of the test wallet and a bundler on the EVM testnet. |
+| `simplified-flow` | The callback URL has the same origin as the pay URL, so the simplified flow of section 9 applies. |
 | `v1-only-provider` | The provider under test is a v1-only provider. |
 | `provider-fixture` | Test hooks of the provider (below). |
-| `testnet-payment` | A funded test wallet on test networks; never real money. | The fixtures `immediate-amounts` (7.3 MAY), `status-url` (12, RECOMMENDED) and
-`onchain-v1` (an asset a parallel provider lists with an amount in v1, 16.2) exist because the draft allows a
-provider to lack them; a provider without them skips those cases and still conforms.
+| `testnet-payment` | A funded test wallet on test networks; never real money. |
+
+The fixtures `immediate-amounts` (7.3 MAY), `status-url` (12, RECOMMENDED), `onchain-v1` (an asset a parallel
+provider lists with an amount in v1, 16.2), the proof-kind fixtures (11.2 lets the provider choose its proof kinds),
+`erc4337-testnet` and `simplified-flow` (section 9 applies only when the callback shares the origin of the pay URL)
+exist because the draft allows a provider to lack them; a provider without them skips those cases and still
+conforms.
 
 ## A case
 
@@ -126,13 +137,15 @@ Step-level fields of a request step:
 | `maxMs`, `minMs` | (in `timing`) Bounds of the round trip measured by the runner. |
 | `shouldMaxMs` | (in `timing`) A SHOULD bound, reported as a warning. |
 | `strength` | (in `timing`) `SHOULD` when the timing of an otherwise MUST step is only RECOMMENDED. |
-| `capture` | Variable name to path of the answer; special paths: `$status` (the HTTP status) and `$receivedAt` (the time the runner received the answer). |
+| `capture` | Variable name to path of the answer; special paths: `$status` (the HTTP status), `$receivedAt` (the time the runner received the answer) and `$sentAt` (the time the runner sent the request). |
 
 ## Paths
 
 Dot paths into the JSON body: `quote.id`; `methods[*].method` (every element); `methods[method=Lightning]` (the
 elements whose field equals the value); `methods[method!=Lightning&method!=Spark]` (the elements matching every
-condition). A required path with `[*]` must hold for every element; a forbidden path must match nothing.
+condition). A required path with `[*]` must hold for every element; a forbidden path must match nothing. A
+condition value may be a variable: `methods[method={evmMethod}]` selects the element of the method the fixture
+names; the runner substitutes `{name}` before it reads the path.
 
 ## Constraints
 
@@ -143,11 +156,12 @@ condition). A required path with `[*]` must hold for every element; a forbidden 
 | `equalsPath` | Equal to another field of the same body. |
 | `oneOf` | One of the listed values. |
 | `pattern` | Matches the regular expression, after variable substitution. |
+| `ignoreCase` | With `pattern`: `true` matches regardless of letter case (an EVM address may come with or without its mixed-case checksum). |
 | `contains` | An array that contains the value. |
 | `subsetOf` | An array whose elements are all in the list. |
 | `minItems`, `maxItems` | Array length bounds. |
 | `sameOrigin` | A URL with the same scheme, host and port as the URL in the variable. |
-| `notBefore` | A timestamp not earlier than `var` plus `offsetMs`; `var` is a captured variable or `$receivedAt`, the time the runner received the current answer. |
+| `notBefore` | A timestamp not earlier than `var` plus `offsetMs`; `var` is a captured variable, `$sentAt` (the time the runner sent the current request) or `$receivedAt` (the time it received the current answer). Bounds of the draft that run from the moment the provider answers use `$sentAt`, which is never later than that moment, so network time never counts against the provider. |
 | `optional` | The constraint applies only when the field is present. |
 
 ## Relations
@@ -171,8 +185,10 @@ An operand has one of `path` (a path of the current answer, or with `step` of th
 
 ## Variables
 
-`{name}` in a URL, a query value or an argument is replaced by a fixture variable or a value captured earlier.
-`$status`, `$reasonPhrase`, `$receivedAt` and `$iteration` are set by the runner as described above.
+`{name}` in a URL, a query value, an argument, a pattern or a path condition is replaced by a fixture variable, a
+value captured earlier, a derived value or a value an action captured; a literal around it stays
+(`com.example.w{$iteration}`). Every variable a case uses is set before the step that uses it.
+`$status`, `$reasonPhrase`, `$sentAt`, `$receivedAt` and `$iteration` are set by the runner as described above.
 
 ## Actions
 
@@ -205,6 +221,7 @@ The entries of `actions` describe each action; their arguments (`args`) are:
 | `spark-transfer` | Sends a Spark regtest transfer to the address of the details, the amount changed by `amountDelta` satoshi; returns the transfer ID. |
 | `callback-other-origin` | The callback URL gets another host than the pay URL. |
 | `payment-without-lightning` | The pending payment offers no Lightning. |
+| `refund-report` | Reports how received funds were handled (booked for the payment or refunded); read by `assertRefund`. |
 
 ## Running the set
 
@@ -223,5 +240,9 @@ names this set as the reference test.
 
 Before a change of the set is merged, check that the JSON parses, that every `id` is unique, that every `section`
 exists in the draft, that every `errorCode` exists in 13.2 with the same HTTP status, that every case has at least one
-profile, that every case of the table in 16.6 is named in `covers` of at least one case, and that every field name,
-function, comparison, action, hook and type the JSON uses is described in this file.
+profile, that every case of the table in 16.6 is named in `covers` of at least one case, that every field name,
+function, comparison, action, hook and type the JSON uses is described in this file, that every hook a case names
+is in the hooks table, that every variable a step uses is set by a fixture of the case's `needs`, an earlier capture,
+derive step or action, or the runner, and that no paragraph of this file follows a table without a blank line.
+Every `MUST` check rests on a MUST rule of the draft; a check that rests on SHOULD, MAY or OPTIONAL has strength
+`SHOULD` or needs a fixture.

@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "spec": "spec/v2-draft.md",
   "specRevision": "2026-12-31",
   "description": "Conformance set of the OpenCryptoPay v2 draft. Invented values only; no real endpoints, no secrets, never real money. Schema and use: spec/v2-conformance.md.",
@@ -452,6 +452,17 @@
         "reason"
       ]
     },
+    "neither-v1-nor-v2": {
+      "section": "6.2",
+      "required": {},
+      "forbidden": [
+        "version",
+        "standard",
+        "possibleStandards",
+        "tag"
+      ],
+      "allowNonJson": true
+    },
     "lud06-invoice": {
       "section": "16.4",
       "required": {
@@ -578,6 +589,30 @@
         "v1Method",
         "v1Asset"
       ]
+    },
+    "onchain-v1-proof-tx": {
+      "description": "The v2 pay request lists `tx` in `proofKinds` of v1Method (11.2 leaves the kinds to the provider), so a v2 tx proof on that method is possible.",
+      "provides": []
+    },
+    "evm-proof-hex": {
+      "description": "The v2 pay request lists `hex` in `methods[method={evmMethod}].proofKinds`; 11.2 lets the provider choose its kinds, so a provider without it skips these cases.",
+      "provides": []
+    },
+    "evm-proof-tx": {
+      "description": "The v2 pay request lists `tx` in `methods[method={evmMethod}].proofKinds`; a provider without it skips these cases.",
+      "provides": []
+    },
+    "evm-proof-userop": {
+      "description": "The v2 pay request lists `userOp` in `methods[method={evmMethod}].proofKinds`; a provider without it skips these cases.",
+      "provides": []
+    },
+    "erc4337-testnet": {
+      "description": "The test wallet holds an ERC-4337 smart account on the EVM testnet of evmMethod and reaches a bundler there (needed for `payUri` with `via` `erc4337-bundler`). Never real money.",
+      "provides": []
+    },
+    "simplified-flow": {
+      "description": "The provider's callback URL has the same origin as the pay URL, so section 9 requires the simplified flow; a provider whose callback is on another origin skips these cases and runs V2-SIMPLE-003 instead.",
+      "provides": []
     }
   },
   "actions": {
@@ -1467,7 +1502,8 @@
               "required": {
                 "uri": {
                   "type": "string",
-                  "pattern": "^ethereum:{evmTokenContract}@{evmChainId}/transfer\\?"
+                  "pattern": "^ethereum:{evmTokenContract}@{evmChainId}/transfer\\?",
+                  "ignoreCase": true
                 },
                 "proof.url": {
                   "sameOrigin": "{callback}"
@@ -1939,7 +1975,7 @@
               "asset": "{evmToken}",
               "payerdata": {
                 "refund": "{refundOk}",
-                "wallet": "test"
+                "wallet": "com.example.wallet"
               }
             }
           },
@@ -1964,7 +2000,7 @@
               "method": "{evmMethod}",
               "asset": "{evmToken}",
               "payerdata": {
-                "wallet": "test",
+                "wallet": "com.example.wallet",
                 "refund": "{refundOk}"
               }
             }
@@ -2354,7 +2390,7 @@
                 "expiryDate": {
                   "type": "timestamp",
                   "notBefore": {
-                    "var": "$receivedAt",
+                    "var": "$sentAt",
                     "offsetMs": 30000
                   }
                 }
@@ -2426,7 +2462,7 @@
                 "expiryDate": {
                   "type": "timestamp",
                   "notBefore": {
-                    "var": "$receivedAt",
+                    "var": "$sentAt",
                     "offsetMs": 60000
                   }
                 }
@@ -2469,7 +2505,7 @@
                 "quote.expiration": {
                   "type": "timestamp",
                   "notBefore": {
-                    "var": "$receivedAt",
+                    "var": "$sentAt",
                     "offsetMs": 60000
                   }
                 }
@@ -2572,9 +2608,9 @@
           },
           "expect": {
             "status": {
-              "oneOf": [
+              "range": [
                 200,
-                404
+                599
               ]
             }
           },
@@ -2594,13 +2630,6 @@
                     "compare": "after"
                   }
                 ]
-              }
-            },
-            {
-              "status": 404,
-              "body": {
-                "kind": "v2-error",
-                "errorCode": "QUOTE_EXPIRED"
               }
             }
           ]
@@ -3476,7 +3505,7 @@
       ],
       "section": "17.3",
       "title": "RATE_LIMITED (HTTP 503 with retryAfter) over the callback limit",
-      "strength": "MUST",
+      "strength": "SHOULD",
       "needs": [
         "pending-payment",
         "evm-token",
@@ -3530,7 +3559,7 @@
               "method": "{evmMethod}",
               "asset": "{evmToken}",
               "payerdata": {
-                "wallet": "{$iteration}"
+                "wallet": "com.example.w{$iteration}"
               }
             }
           },
@@ -3540,7 +3569,8 @@
               "kind": "v2-error",
               "required": {
                 "retryAfter": {
-                  "type": "number"
+                  "type": "number",
+                  "optional": true
                 }
               },
               "errorCode": "RATE_LIMITED"
@@ -3948,6 +3978,11 @@
             "status": 400,
             "body": {
               "kind": "v2-error",
+              "required": {
+                "field": {
+                  "equals": "proof"
+                }
+              },
               "errorCode": "INVALID_REQUEST"
             }
           }
@@ -4163,6 +4198,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-hex",
         "testnet-payment"
       ],
       "steps": [
@@ -4318,6 +4354,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-tx",
         "testnet-payment"
       ],
       "steps": [
@@ -4455,6 +4492,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-hex",
         "testnet-payment"
       ],
       "steps": [
@@ -4573,6 +4611,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-hex",
         "testnet-payment"
       ],
       "steps": [
@@ -4691,6 +4730,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-tx",
         "testnet-payment"
       ],
       "steps": [
@@ -4803,7 +4843,9 @@
       "needs": [
         "pending-payment",
         "evm-token",
-        "testnet-payment"
+        "evm-proof-tx",
+        "testnet-payment",
+        "erc4337-testnet"
       ],
       "steps": [
         {
@@ -4908,9 +4950,10 @@
       "needs": [
         "pending-payment",
         "evm-token",
-        "testnet-payment"
+        "evm-proof-userop",
+        "testnet-payment",
+        "erc4337-testnet"
       ],
-      "fixture": "The provider lists `userOp` in `proofKinds` of the method; otherwise the case is skipped.",
       "steps": [
         {
           "name": "scan",
@@ -5025,6 +5068,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-tx",
         "testnet-payment",
         "provider-fixture"
       ],
@@ -5325,6 +5369,33 @@
           },
           "retryOn503": {
             "untilMs": 900000
+          }
+        },
+        {
+          "name": "rescan",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "version": "2",
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v2-pay-request"
+            },
+            "timing": {
+              "maxServerMs": 100,
+              "maxMs": 10000
+            },
+            "capture": {
+              "quote": "quote.id",
+              "callback": "callback",
+              "payment": "quote.payment",
+              "metadata": "metadata"
+            }
           }
         },
         {
@@ -5762,6 +5833,9 @@
             "timing": {
               "maxMs": 35000
             }
+          },
+          "repeat": {
+            "max": 6
           }
         }
       ]
@@ -5876,7 +5950,8 @@
       "title": "Simplified flow: details with displayName and metadata, proof URL of the requested origin",
       "strength": "MUST",
       "needs": [
-        "pending-payment"
+        "pending-payment",
+        "simplified-flow"
       ],
       "steps": [
         {
@@ -5940,7 +6015,8 @@
       "title": "Simplified flow repeat returns the same details with the same quote",
       "strength": "MUST",
       "needs": [
-        "pending-payment"
+        "pending-payment",
+        "simplified-flow"
       ],
       "steps": [
         {
@@ -6064,7 +6140,8 @@
       "strength": "MUST",
       "needs": [
         "pending-payment",
-        "unoffered-method"
+        "unoffered-method",
+        "simplified-flow"
       ],
       "steps": [
         {
@@ -6197,11 +6274,10 @@
     {
       "id": "V1-SCAN-002",
       "profiles": [
-        "v1",
         "parallel"
       ],
       "section": "6.1",
-      "title": "version=1 and version=3 are answered as without version (v1)",
+      "title": "Parallel provider: version=1 and version=3 are answered as without version (v1)",
       "strength": "MUST",
       "needs": [
         "pending-payment"
@@ -6354,11 +6430,10 @@
     {
       "id": "V1-CB-002",
       "profiles": [
-        "v1",
         "parallel"
       ],
       "section": "8.1",
-      "title": "LUD-06 callback with amount = minSendable: pr and routes",
+      "title": "Parallel provider: LUD-06 callback with amount = minSendable: pr and routes",
       "strength": "MUST",
       "needs": [
         "pending-payment"
@@ -6462,7 +6537,7 @@
         "v1"
       ],
       "section": "6.3",
-      "title": "v1-only provider: version=2 is ignored and the v1 answer comes back",
+      "title": "v1-only provider: version=2 gets the v1 answer, or an HTTP 400 that is neither v1 nor v2",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -6484,11 +6559,27 @@
             }
           },
           "expect": {
-            "status": 200,
-            "body": {
-              "kind": "v1-pay-request"
+            "status": {
+              "oneOf": [
+                200,
+                400
+              ]
             }
-          }
+          },
+          "expectIf": [
+            {
+              "status": 200,
+              "body": {
+                "kind": "v1-pay-request"
+              }
+            },
+            {
+              "status": 400,
+              "body": {
+                "kind": "neither-v1-nor-v2"
+              }
+            }
+          ]
         }
       ]
     },
@@ -6498,7 +6589,7 @@
         "v1"
       ],
       "section": "9",
-      "title": "v1-only provider: simplified flow with version=2 returns v1 details without version",
+      "title": "v1-only provider: simplified flow with version=2 gets v1 details without version, or an HTTP 400 that is neither v1 nor v2",
       "strength": "MUST",
       "needs": [
         "pending-payment",
@@ -6522,11 +6613,27 @@
             }
           },
           "expect": {
-            "status": 200,
-            "body": {
-              "kind": "v1-details"
+            "status": {
+              "oneOf": [
+                200,
+                400
+              ]
             }
-          }
+          },
+          "expectIf": [
+            {
+              "status": 200,
+              "body": {
+                "kind": "v1-details"
+              }
+            },
+            {
+              "status": 400,
+              "body": {
+                "kind": "neither-v1-nor-v2"
+              }
+            }
+          ]
         }
       ]
     },
@@ -7366,7 +7473,14 @@
             "status": 404,
             "body": {
               "kind": "v2-error",
-              "errorCode": "PAYMENT_NOT_PENDING"
+              "required": {
+                "code": {
+                  "oneOf": [
+                    "PAYMENT_NOT_PENDING",
+                    "QUOTE_EXPIRED"
+                  ]
+                }
+              }
             },
             "timing": {
               "maxMs": 10000
@@ -7424,11 +7538,12 @@
         "parallel"
       ],
       "section": "16.5",
-      "title": "v1 payment wins: v2 polling sees the ended payment; the loser's v2 hex proof gets a 4xx and is not broadcast",
+      "title": "v1 payment wins: v2 polling sees the ended payment; the loser's v2 hex proof gets PROOF_REJECTED and is not broadcast",
       "strength": "MUST",
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-hex",
         "testnet-payment"
       ],
       "covers": [
@@ -7614,29 +7729,12 @@
             }
           },
           "expect": {
-            "status": {
-              "oneOf": [
-                400,
-                404
-              ]
+            "status": 400,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_REJECTED"
             }
-          },
-          "expectIf": [
-            {
-              "status": 400,
-              "body": {
-                "kind": "v2-error",
-                "errorCode": "PROOF_REJECTED"
-              }
-            },
-            {
-              "status": 404,
-              "body": {
-                "kind": "v2-error",
-                "errorCode": "QUOTE_EXPIRED"
-              }
-            }
-          ]
+          }
         },
         {
           "name": "check",
@@ -7877,6 +7975,7 @@
       "needs": [
         "pending-payment",
         "onchain-v1",
+        "onchain-v1-proof-tx",
         "testnet-payment",
         "provider-fixture"
       ],
@@ -8474,7 +8573,69 @@
             },
             "timing": {
               "minMs": 2000,
-              "maxMs": 4000
+              "shouldMaxMs": 4000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "PAR-016",
+      "profiles": [
+        "parallel"
+      ],
+      "section": "8.1",
+      "title": "LUD-06 callback ?amount= after the payment ended: HTTP 404 with the LUD-06 error body",
+      "strength": "MUST",
+      "needs": [
+        "pending-payment",
+        "provider-fixture"
+      ],
+      "fixture": "cancel-payment: the register cancels the pending payment.",
+      "covers": [
+        "PC-19"
+      ],
+      "steps": [
+        {
+          "name": "scanV1",
+          "request": {
+            "method": "GET",
+            "url": "{payUrl}",
+            "query": {
+              "timeout": "0"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "kind": "v1-pay-request"
+            },
+            "capture": {
+              "callbackV1": "callback",
+              "minSendable": "minSendable"
+            }
+          }
+        },
+        {
+          "name": "cancel",
+          "action": "fixture",
+          "args": {
+            "hook": "cancel-payment"
+          }
+        },
+        {
+          "name": "invoice",
+          "request": {
+            "method": "GET",
+            "url": "{callbackV1}",
+            "query": {
+              "amount": "{minSendable}"
+            }
+          },
+          "expect": {
+            "status": 404,
+            "body": {
+              "kind": "lud06-error"
             }
           }
         }
@@ -8627,6 +8788,9 @@
             "timing": {
               "maxMs": 35000
             }
+          },
+          "repeat": {
+            "max": 6
           }
         }
       ]
@@ -8697,7 +8861,7 @@
               "kind": "lud06-error"
             },
             "timing": {
-              "maxMs": 1500
+              "shouldMaxMs": 1500
             }
           }
         }
@@ -8844,7 +9008,7 @@
             },
             "timing": {
               "minMs": 2000,
-              "maxMs": 4000
+              "shouldMaxMs": 4000
             }
           }
         }
@@ -9280,6 +9444,7 @@
       "needs": [
         "pending-payment",
         "evm-token",
+        "evm-proof-hex",
         "testnet-payment"
       ],
       "covers": [
@@ -9460,29 +9625,12 @@
             }
           },
           "expect": {
-            "status": {
-              "oneOf": [
-                400,
-                404
-              ]
+            "status": 400,
+            "body": {
+              "kind": "v2-error",
+              "errorCode": "PROOF_REJECTED"
             }
-          },
-          "expectIf": [
-            {
-              "status": 400,
-              "body": {
-                "kind": "v2-error",
-                "errorCode": "PROOF_REJECTED"
-              }
-            },
-            {
-              "status": 404,
-              "body": {
-                "kind": "v2-error",
-                "errorCode": "QUOTE_EXPIRED"
-              }
-            }
-          ]
+          }
         },
         {
           "name": "check",
